@@ -1,0 +1,11 @@
+build/
+data/
+logs/
+state/
+*.a
+*.so
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.user

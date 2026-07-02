@@ -1,0 +1,105 @@
+app:
+  name: "zte_core_file_ingestion"
+  environment: "prod"
+  timezone: "UTC"
+  detailed_logging: true
+
+catalog:
+  vendor: "ZTE"
+  network_domain: "Core"
+  root_input_dir: "./data/incoming/ZTE/Core"
+  root_extracted_dir: "./data/extracted"
+  root_loaded_dir: "./data/loaded"
+  root_failed_dir: "./data/failed"
+  root_skipped_dir: "./data/skipped"
+  root_archive_dir: "./data/archive"
+  recursive_scan: true
+  allowed_extensions: [".zip"]
+  filename_patterns:
+    - "MSC_VLR_LAC_Subscribers_CSV_*.zip"
+    - "MSC_VLR_Subscribers_CSV_*.zip"
+    - "MSC_OSH_VLR_LAC_Subscribers_*.zip"
+    - "MSC_OSH_VLR_Subscribers_*.zip"
+  network_elements:
+    MSC_VLR:
+      - "LAC_Subscribers"
+      - "Subscribers"
+    MSC_OSH_VLR:
+      - "LAC_Subscribers"
+      - "Subscribers"
+    Unknown:
+      - "Unknown"
+  object_rules:
+    - name: "MSC_VLR_LAC_SUBSCRIBERS"
+      pattern: "MSC_VLR_LAC_Subscribers_CSV_*.zip"
+      network_element: "MSC_VLR"
+      object_type: "LAC_Subscribers"
+    - name: "MSC_VLR_SUBSCRIBERS"
+      pattern: "MSC_VLR_Subscribers_CSV_*.zip"
+      network_element: "MSC_VLR"
+      object_type: "Subscribers"
+    - name: "MSC_OSH_VLR_LAC_SUBSCRIBERS"
+      pattern: "MSC_OSH_VLR_LAC_Subscribers_*.zip"
+      network_element: "MSC_OSH_VLR"
+      object_type: "LAC_Subscribers"
+    - name: "MSC_OSH_VLR_SUBSCRIBERS"
+      pattern: "MSC_OSH_VLR_Subscribers_*.zip"
+      network_element: "MSC_OSH_VLR"
+      object_type: "Subscribers"
+    - name: "UNKNOWN"
+      pattern: "*"
+      network_element: "Unknown"
+      object_type: "Unknown"
+
+processing:
+  state_dir: "./state"
+  registry_file: "./state/registry.tsv"
+  retry_failed_extract: true
+
+retention:
+  days: 90
+  delete_input_archives: false
+
+logging:
+  level: "debug"
+  format: "json"
+
+  local_daily:
+    enabled: true
+    split_by_catalog_node: true
+    roots:
+      app: "./logs/app"
+      errors: "./logs/errors"
+      md5: "./logs/md5"
+    file_name_pattern:
+      app: "app-%Y-%m-%d.log"
+      errors: "errors-%Y-%m-%d.log"
+      md5: "md5-%Y-%m-%d.log"
+
+  global_monthly:
+    enabled: true
+    roots:
+      app: "./logs/global/app"
+      errors: "./logs/global/errors"
+      md5: "./logs/global/md5"
+    file_name_pattern:
+      app: "global-app-%Y-%m.log"
+      errors: "global-errors-%Y-%m.log"
+      md5: "global-md5-%Y-%m.log"
+
+deduplication:
+  enabled: true
+  algorithm: "md5"
+  skip_if_already_success: true
+
+registry:
+  backend: "oracle"
+  table: "ZTE_CORE_INGESTION_REGISTRY"
+  stale_in_progress_ttl_min: 120
+
+database:
+  type: "oracle"
+  connect_string: "host:1521/service"
+  schema: "INGESTION"
+  user: "INGEST_USER"
+  password_env: "ORACLE_PASSWORD"
