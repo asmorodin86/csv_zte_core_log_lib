@@ -276,6 +276,16 @@ FileMeta meta_from_record(const RegistryRecord& record) {
     return meta;
 }
 
+FileMeta operation_meta(const IngestionConfig& config, const std::string& operation) {
+    FileMeta meta;
+    meta.file_name = operation;
+    meta.file_path = config.oracle_table;
+    meta.source_name = config.app_name;
+    meta.md5 = operation;
+    meta.catalog = config.base_catalog;
+    return meta;
+}
+
 void log_status(Logger& logger, const RegistryRecord& record, const std::string& event, const std::string& message) {
     const auto meta = meta_from_record(record);
     if (record.status == ProcessingStatus::ArchiveExtractFailed || record.status == ProcessingStatus::CsvFailed) {
@@ -315,6 +325,40 @@ void remove_empty_parents(std::filesystem::path path, const std::filesystem::pat
         path = path.parent_path();
     }
 }
+
+class BulkLoadGuard {
+public:
+    explicit BulkLoadGuard(IStateRegistry& registry)
+        : registry_(registry) {}
+
+    ~BulkLoadGuard() {
+        if (started_ && !finished_) {
+            try {
+                registry_.end_bulk_load();
+            } catch (...) {
+            }
+        }
+    }
+
+    void begin() {
+        if (!started_) {
+            registry_.begin_bulk_load();
+            started_ = true;
+        }
+    }
+
+    void finish() {
+        if (started_ && !finished_) {
+            registry_.end_bulk_load();
+            finished_ = true;
+        }
+    }
+
+private:
+    IStateRegistry& registry_;
+    bool started_ = false;
+    bool finished_ = false;
+};
 
 } // namespace
 
@@ -398,7 +442,8 @@ PrepareResult IngestionService::prepare() {
 
     cleanup_retention();
 
-    StateRegistry registry(config_.registry_file);
+    auto registry = make_state_registry(config_);
+    BulkLoadGuard bulk_load(*registry);
     PrepareResult result;
 
     for (const auto& archive_path : scan_archives(config_)) {
@@ -407,14 +452,14 @@ PrepareResult IngestionService::prepare() {
         const auto absolute_archive = std::filesystem::absolute(archive_path);
         const auto archive_id = file_identity(absolute_archive);
         const auto catalog = classify(absolute_archive, config_);
-        const auto existing = registry.find_by_id(archive_id);
+        const auto existing = registry->find_by_id(archive_id);
 
         if (existing && existing->status == ProcessingStatus::ArchiveExtracted) {
             ++result.archives_skipped;
             auto skipped = *existing;
             skipped.updated_at = utc_now();
             skipped.message = "Archive already extracted";
-            registry.upsert(skipped);
+            registry->upsert(skipped);
             log_status(logger_, skipped, "ARCHIVE_ALREADY_EXTRACTED", skipped.message);
             continue;
         }
@@ -423,7 +468,7 @@ PrepareResult IngestionService::prepare() {
             auto skipped = *existing;
             skipped.updated_at = utc_now();
             skipped.message = "Archive extract previously failed; retry is disabled";
-            registry.upsert(skipped);
+            registry->upsert(skipped);
             log_status(logger_, skipped, "ARCHIVE_EXTRACT_RETRY_SKIPPED", skipped.message);
             continue;
         }
@@ -432,6 +477,7 @@ PrepareResult IngestionService::prepare() {
         if (existing) {
             archive = *existing;
         }
+        bulk_load.begin();
         archive.kind = RegistryKind::Archive;
         archive.id = archive_id;
         archive.status = ProcessingStatus::ArchiveExtracting;
@@ -447,7 +493,7 @@ PrepareResult IngestionService::prepare() {
             archive.created_at = archive.updated_at;
         }
         archive.message = "Archive extraction started";
-        registry.upsert(archive);
+        registry->upsert(archive);
         log_status(logger_, archive, "ARCHIVE_EXTRACTING", archive.message);
 
         std::string extract_message;
@@ -456,7 +502,7 @@ PrepareResult IngestionService::prepare() {
             archive.status = ProcessingStatus::ArchiveExtractFailed;
             archive.updated_at = utc_now();
             archive.message = extract_message;
-            registry.upsert(archive);
+            registry->upsert(archive);
             log_status(logger_, archive, "ARCHIVE_EXTRACT_FAILED", extract_message);
             continue;
         }
@@ -465,12 +511,12 @@ PrepareResult IngestionService::prepare() {
         archive.status = ProcessingStatus::ArchiveExtracted;
         archive.updated_at = utc_now();
         archive.message = extract_message;
-        registry.upsert(archive);
+        registry->upsert(archive);
         log_status(logger_, archive, "ARCHIVE_EXTRACTED", extract_message);
 
         for (const auto& csv_path : find_csv_files(archive.extracted_dir)) {
             const auto csv_id = csv_identity(archive_id, csv_path);
-            auto existing_csv = registry.find_by_id(csv_id);
+            auto existing_csv = registry->find_by_id(csv_id);
             if (existing_csv && existing_csv->status == ProcessingStatus::CsvLoaded) {
                 continue;
             }
@@ -496,19 +542,20 @@ PrepareResult IngestionService::prepare() {
             if (csv.message.empty()) {
                 csv.message = "CSV is pending load";
             }
-            registry.upsert(csv);
+            registry->upsert(csv);
             log_status(logger_, csv, "CSV_PENDING", csv.message);
         }
     }
 
+    bulk_load.finish();
     result.pending_csv = pending_csv();
     return result;
 }
 
 std::vector<CsvFile> IngestionService::pending_csv() const {
-    StateRegistry registry(config_.registry_file);
+    auto registry = make_state_registry(config_);
     std::vector<CsvFile> result;
-    for (const auto& record : registry.list_csv_by_statuses({
+    for (const auto& record : registry->list_csv_by_statuses({
              ProcessingStatus::CsvPending,
              ProcessingStatus::CsvProcessing,
              ProcessingStatus::CsvFailed
@@ -518,11 +565,37 @@ std::vector<CsvFile> IngestionService::pending_csv() const {
     return result;
 }
 
+void IngestionService::begin_bulk_load() {
+    auto registry = make_state_registry(config_);
+    const auto meta = operation_meta(config_, "oracle-bulk-load");
+
+    try {
+        registry->begin_bulk_load();
+        logger_.info("ORACLE_BULK_LOAD_BEGIN", meta, "Bulk load indexes disabled or no-op for current registry backend");
+    } catch (const std::exception& ex) {
+        logger_.error("ORACLE_BULK_LOAD_BEGIN_FAILED", meta, ErrorInfo{"ORACLE_BULK_LOAD_BEGIN_FAILED", ex.what(), "oracle_index_management", std::nullopt});
+        throw;
+    }
+}
+
+void IngestionService::end_bulk_load() {
+    auto registry = make_state_registry(config_);
+    const auto meta = operation_meta(config_, "oracle-bulk-load");
+
+    try {
+        registry->end_bulk_load();
+        logger_.info("ORACLE_BULK_LOAD_END", meta, "Bulk load indexes rebuilt or no-op for current registry backend");
+    } catch (const std::exception& ex) {
+        logger_.error("ORACLE_BULK_LOAD_END_FAILED", meta, ErrorInfo{"ORACLE_BULK_LOAD_END_FAILED", ex.what(), "oracle_index_management", std::nullopt});
+        throw;
+    }
+}
+
 std::optional<CsvFile> IngestionService::find_csv(const std::string& csv_id_or_path) const {
-    StateRegistry registry(config_.registry_file);
-    auto record = registry.find_by_id(csv_id_or_path);
+    auto registry = make_state_registry(config_);
+    auto record = registry->find_by_id(csv_id_or_path);
     if (!record) {
-        record = registry.find_by_path(csv_id_or_path);
+        record = registry->find_by_path(csv_id_or_path);
     }
     if (!record || record->kind != RegistryKind::Csv) {
         return std::nullopt;
@@ -536,10 +609,10 @@ ProcessingStatus IngestionService::status(const std::string& csv_id_or_path) con
 }
 
 CsvFile IngestionService::mark_csv_processing(const std::string& csv_id_or_path, const std::string& batch_id) {
-    StateRegistry registry(config_.registry_file);
-    auto record = registry.find_by_id(csv_id_or_path);
+    auto registry = make_state_registry(config_);
+    auto record = registry->find_by_id(csv_id_or_path);
     if (!record) {
-        record = registry.find_by_path(csv_id_or_path);
+        record = registry->find_by_path(csv_id_or_path);
     }
     if (!record || record->kind != RegistryKind::Csv) {
         throw std::runtime_error("CSV file is not registered: " + csv_id_or_path);
@@ -549,16 +622,16 @@ CsvFile IngestionService::mark_csv_processing(const std::string& csv_id_or_path,
     record->batch_id = batch_id;
     record->updated_at = utc_now();
     record->message = "CSV load started";
-    registry.upsert(*record);
+    registry->upsert(*record);
     log_status(logger_, *record, "CSV_PROCESSING", record->message);
     return to_csv_file(*record);
 }
 
 CsvFile IngestionService::mark_csv_loaded(const std::string& csv_id_or_path, std::size_t rows_loaded, const std::string& message) {
-    StateRegistry registry(config_.registry_file);
-    auto record = registry.find_by_id(csv_id_or_path);
+    auto registry = make_state_registry(config_);
+    auto record = registry->find_by_id(csv_id_or_path);
     if (!record) {
-        record = registry.find_by_path(csv_id_or_path);
+        record = registry->find_by_path(csv_id_or_path);
     }
     if (!record || record->kind != RegistryKind::Csv) {
         throw std::runtime_error("CSV file is not registered: " + csv_id_or_path);
@@ -569,16 +642,16 @@ CsvFile IngestionService::mark_csv_loaded(const std::string& csv_id_or_path, std
     move_record_file(*record, target_file_for(config_, *record, config_.loaded_dir));
     record->updated_at = utc_now();
     record->message = message.empty() ? "CSV loaded successfully" : message;
-    registry.upsert(*record);
+    registry->upsert(*record);
     log_status(logger_, *record, "CSV_LOADED", record->message);
     return to_csv_file(*record);
 }
 
 CsvFile IngestionService::mark_csv_failed(const std::string& csv_id_or_path, const std::string& error_message) {
-    StateRegistry registry(config_.registry_file);
-    auto record = registry.find_by_id(csv_id_or_path);
+    auto registry = make_state_registry(config_);
+    auto record = registry->find_by_id(csv_id_or_path);
     if (!record) {
-        record = registry.find_by_path(csv_id_or_path);
+        record = registry->find_by_path(csv_id_or_path);
     }
     if (!record || record->kind != RegistryKind::Csv) {
         throw std::runtime_error("CSV file is not registered: " + csv_id_or_path);
@@ -588,16 +661,16 @@ CsvFile IngestionService::mark_csv_failed(const std::string& csv_id_or_path, con
     move_record_file(*record, target_file_for(config_, *record, config_.failed_dir));
     record->updated_at = utc_now();
     record->message = error_message;
-    registry.upsert(*record);
+    registry->upsert(*record);
     log_status(logger_, *record, "CSV_FAILED", error_message);
     return to_csv_file(*record);
 }
 
 CsvFile IngestionService::mark_csv_skipped(const std::string& csv_id_or_path, const std::string& reason) {
-    StateRegistry registry(config_.registry_file);
-    auto record = registry.find_by_id(csv_id_or_path);
+    auto registry = make_state_registry(config_);
+    auto record = registry->find_by_id(csv_id_or_path);
     if (!record) {
-        record = registry.find_by_path(csv_id_or_path);
+        record = registry->find_by_path(csv_id_or_path);
     }
     if (!record || record->kind != RegistryKind::Csv) {
         throw std::runtime_error("CSV file is not registered: " + csv_id_or_path);
@@ -607,7 +680,7 @@ CsvFile IngestionService::mark_csv_skipped(const std::string& csv_id_or_path, co
     move_record_file(*record, target_file_for(config_, *record, config_.skipped_dir));
     record->updated_at = utc_now();
     record->message = reason;
-    registry.upsert(*record);
+    registry->upsert(*record);
     log_status(logger_, *record, "CSV_SKIPPED", reason);
     return to_csv_file(*record);
 }
@@ -617,8 +690,8 @@ void IngestionService::cleanup_retention() {
         return;
     }
 
-    StateRegistry registry(config_.registry_file);
-    auto records = registry.load();
+    auto registry = make_state_registry(config_);
+    auto records = registry->load();
     bool changed = false;
 
     for (auto& record : records) {
@@ -662,7 +735,7 @@ void IngestionService::cleanup_retention() {
     }
 
     if (changed) {
-        registry.save(records);
+        registry->save(records);
     }
 }
 

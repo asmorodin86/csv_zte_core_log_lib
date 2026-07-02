@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(spdlog REQUIRED)
 find_package(yaml-cpp REQUIRED)
+option(INGESTION_WITH_ORACLE_OCI "Build Oracle OCI state registry backend" OFF)
 
 if (TARGET yaml-cpp::yaml-cpp)
     set(YAML_CPP_TARGET yaml-cpp::yaml-cpp)
@@ -23,6 +24,33 @@ add_library(csv_zte_core_log_lib
     src/catalog_path_resolver.cpp
     src/file_processor.cpp
 )
+
+if (INGESTION_WITH_ORACLE_OCI)
+    find_path(OCI_INCLUDE_DIR
+        NAMES oci.h
+        HINTS
+            "$ENV{OCI_INCLUDE_DIR}"
+            "$ENV{ORACLE_HOME}/rdbms/public"
+            "$ENV{ORACLE_HOME}/sdk/include"
+            "$ENV{ORACLE_HOME}/include"
+    )
+
+    find_library(OCI_LIBRARY
+        NAMES clntsh libclntsh
+        HINTS
+            "$ENV{OCI_LIB_DIR}"
+            "$ENV{ORACLE_HOME}/lib"
+    )
+
+    if (NOT OCI_INCLUDE_DIR OR NOT OCI_LIBRARY)
+        message(FATAL_ERROR "Oracle OCI requested, but oci.h/libclntsh was not found. Set OCI_INCLUDE_DIR and OCI_LIBRARY or ORACLE_HOME.")
+    endif()
+
+    target_sources(csv_zte_core_log_lib PRIVATE src/oracle_state_registry.cpp)
+    target_include_directories(csv_zte_core_log_lib PRIVATE ${OCI_INCLUDE_DIR})
+    target_link_libraries(csv_zte_core_log_lib PUBLIC ${OCI_LIBRARY})
+    target_compile_definitions(csv_zte_core_log_lib PUBLIC INGESTION_WITH_ORACLE_OCI=1)
+endif()
 
 target_include_directories(csv_zte_core_log_lib PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

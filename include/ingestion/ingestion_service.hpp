@@ -18,6 +18,9 @@ public:
     PrepareResult prepare();
     std::vector<CsvFile> pending_csv() const;
 
+    void begin_bulk_load();
+    void end_bulk_load();
+
     std::optional<CsvFile> find_csv(const std::string& csv_id_or_path) const;
     ProcessingStatus status(const std::string& csv_id_or_path) const;
 

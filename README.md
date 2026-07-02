@@ -22,6 +22,7 @@ sql/zte_core_ingestion_registry.sql
 include/ingestion/
   config.hpp
   ingestion_service.hpp
+  oracle_state_registry.hpp
   state_registry.hpp
   models.hpp
   logger.hpp
@@ -32,6 +33,7 @@ include/ingestion/
 src/
   config.cpp
   ingestion_service.cpp
+  oracle_state_registry.cpp
   state_registry.cpp
   logger.cpp
   file_processor.cpp
@@ -49,11 +51,27 @@ Target:
 - `spdlog`
 - `yaml-cpp`
 - system `unzip` command
+- Oracle Instant Client SDK, only when building with OCI backend
 
 There is no separate CMake standard named C++21. Use C++20.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+```
+
+Build with Oracle OCI backend:
+
+```bash
+export ORACLE_HOME=/opt/oracle/instantclient_21_13
+export LD_LIBRARY_PATH="$ORACLE_HOME:${LD_LIBRARY_PATH}"
+
+cmake -S . -B build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DINGESTION_WITH_ORACLE_OCI=ON \
+  -DOCI_INCLUDE_DIR="$ORACLE_HOME/sdk/include" \
+  -DOCI_LIBRARY="$ORACLE_HOME/libclntsh.so"
+
 cmake --build build -j
 ```
 
@@ -128,6 +146,13 @@ Print CSV files that are not loaded yet:
 ./build/example_run --config config/app.yaml pending
 ```
 
+Optional commands around a mass Oracle load:
+
+```bash
+./build/example_run --config config/app.yaml begin-load
+./build/example_run --config config/app.yaml end-load
+```
+
 Check one CSV status:
 
 ```bash
@@ -138,6 +163,9 @@ Commands for your external loader:
 
 ```bash
 ./build/example_run --config config/app.yaml mark-processing "<csv-id-or-path>" "<batch-id>"
+./build/example_run --config config/app.yaml begin-load
+# external Oracle loader reads the CSV and inserts rows
+./build/example_run --config config/app.yaml end-load
 ./build/example_run --config config/app.yaml mark-loaded "<csv-id-or-path>" 12500 "loaded to Oracle"
 ./build/example_run --config config/app.yaml mark-failed "<csv-id-or-path>" "Oracle insert failed"
 ./build/example_run --config config/app.yaml mark-skipped "<csv-id-or-path>" "manual skip"
@@ -162,10 +190,19 @@ auto csv_files = service.pending_csv();
 for (const auto& csv : csv_files) {
     service.mark_csv_processing(csv.csv_id, "batch-20260702-001");
 
+    bool load_window_open = false;
     try {
+        service.begin_bulk_load();
+        load_window_open = true;
         // Your external loader reads csv.path and loads it to Oracle.
+        service.end_bulk_load();
+        load_window_open = false;
+
         service.mark_csv_loaded(csv.csv_id, 12500, "loaded to Oracle");
     } catch (const std::exception& ex) {
+        if (load_window_open) {
+            service.end_bulk_load();
+        }
         service.mark_csv_failed(csv.csv_id, ex.what());
     }
 }
@@ -198,16 +235,78 @@ retention:
 
 ## Registry Backends
 
-The current working backend is a local TSV file:
+File backend:
+
+```yaml
+registry:
+  backend: "file"
+```
 
 ```text
 state/registry.tsv
 ```
 
-Oracle DDL is provided here:
+Oracle OCI backend:
+
+```yaml
+registry:
+  backend: "oracle"
+  table: "ZTE_CORE_INGESTION_REGISTRY"
+  manage_indexes_on_bulk_load: true
+  bulk_load_indexes:
+    - "IDX_ZTE_CORE_PARENT_FILE"
+    - "IDX_ZTE_CORE_CATALOG_STATUS"
+    - "IDX_ZTE_CORE_UPDATED_AT"
+    - "IDX_ZTE_CORE_BATCH_ID"
+
+database:
+  type: "oracle"
+  connect_string: "host:1521/service"
+  user: "INGEST_USER"
+  password_env: "ORACLE_PASSWORD"
+```
+
+Oracle DDL:
 
 ```text
 sql/zte_core_ingestion_registry.sql
 ```
 
-An Oracle-backed registry can be added behind the same service/API later.
+During `prepare()` the Oracle backend can disable only the indexes listed in `bulk_load_indexes`.
+This happens lazily: indexes are touched only when a new or retried archive is actually being registered/extracted.
+Before disabling them, the backend runs:
+
+```sql
+ALTER SESSION SET SKIP_UNUSABLE_INDEXES=TRUE
+```
+
+```sql
+ALTER INDEX <index> UNUSABLE
+```
+
+At the end of `prepare()` it rebuilds them:
+
+```sql
+ALTER INDEX <index> REBUILD
+```
+
+For an external loader you can also call explicit commands before and after the load:
+
+```text
+begin-load
+end-load
+```
+
+`begin-load` disables the configured indexes, and `end-load` rebuilds them.
+If the actual loader uses its own Oracle session, set `SKIP_UNUSABLE_INDEXES=TRUE` in that loader session as well.
+
+Status updates do not disable or rebuild indexes:
+
+```text
+mark-processing
+mark-loaded
+mark-failed
+mark-skipped
+```
+
+Do not include the unique index `UQ_ZTE_CORE_FILE_ID` in `bulk_load_indexes`.

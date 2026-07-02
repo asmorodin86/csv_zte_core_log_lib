@@ -17,6 +17,8 @@ void print_usage() {
         << "Commands:\n"
         << "  prepare                         Scan ZIP archives, extract new ones, print pending CSV list.\n"
         << "  pending                         Print CSV files that are not loaded yet.\n"
+        << "  begin-load                      Disable configured Oracle bulk-load indexes.\n"
+        << "  end-load                        Rebuild configured Oracle bulk-load indexes.\n"
         << "  status <csv-id-or-path>         Print current CSV status.\n"
         << "  mark-processing <id-or-path> [batch_id]\n"
         << "  mark-loaded <id-or-path> <rows_loaded> [message]\n"
@@ -103,6 +105,12 @@ int main(int argc, char* argv[]) {
             for (const auto& csv : service.pending_csv()) {
                 print_csv(csv);
             }
+        } else if (command == "begin-load") {
+            service.begin_bulk_load();
+            std::cout << "bulk_load_begin_done\n";
+        } else if (command == "end-load") {
+            service.end_bulk_load();
+            std::cout << "bulk_load_end_done\n";
         } else if (command == "status") {
             if (args.size() < 3) {
                 throw std::runtime_error("status requires csv id or path");

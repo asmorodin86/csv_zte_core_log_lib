@@ -1,6 +1,8 @@
 #include "ingestion/state_registry.hpp"
+#include "ingestion/oracle_state_registry.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -8,6 +10,13 @@
 
 namespace ingestion {
 namespace {
+
+std::string lower(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    return value;
+}
 
 constexpr const char* kHeader =
     "kind\tid\tparent_id\tstatus\tvendor\tnetwork_domain\tnetwork_element\tobject_type\tsource_name\tbatch_id\tfile_name\tfile_path\textracted_dir\tfile_size_bytes\tmodified_token\trows_loaded\tcreated_at\tupdated_at\tmessage";
@@ -240,6 +249,19 @@ CsvFile to_csv_file(const RegistryRecord& record) {
     csv.catalog = record.catalog;
     csv.message = record.message;
     return csv;
+}
+
+std::unique_ptr<IStateRegistry> make_state_registry(const IngestionConfig& config) {
+    const auto backend = lower(config.registry_backend);
+    if (backend == "oracle" || backend == "oci") {
+#ifdef INGESTION_WITH_ORACLE_OCI
+        return std::make_unique<OracleStateRegistry>(config);
+#else
+        throw std::runtime_error("Oracle registry backend requested, but the library was built without INGESTION_WITH_ORACLE_OCI=ON");
+#endif
+    }
+
+    return std::make_unique<StateRegistry>(config.registry_file);
 }
 
 } // namespace ingestion

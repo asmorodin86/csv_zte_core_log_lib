@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace ingestion {
@@ -106,6 +107,43 @@ IngestionConfig load_config(const std::filesystem::path& config_path) {
         }
         if (processing["retry_failed_extract"]) {
             config.retry_failed_extract = processing["retry_failed_extract"].as<bool>();
+        }
+    }
+
+    const auto registry = root["registry"];
+    if (registry) {
+        if (registry["backend"]) {
+            config.registry_backend = lower(registry["backend"].as<std::string>());
+        }
+        if (registry["table"]) {
+            config.oracle_table = registry["table"].as<std::string>();
+        }
+        if (registry["manage_indexes_on_bulk_load"]) {
+            config.oracle_manage_indexes_on_bulk_load = registry["manage_indexes_on_bulk_load"].as<bool>();
+        }
+        if (registry["bulk_load_indexes"]) {
+            config.oracle_bulk_load_indexes = read_string_list(registry["bulk_load_indexes"]);
+        }
+    }
+
+    const auto database = root["database"];
+    if (database) {
+        if (database["user"]) {
+            config.oracle_username = database["user"].as<std::string>();
+        }
+        if (database["password_env"]) {
+            config.oracle_password_env = database["password_env"].as<std::string>();
+        }
+        if (database["password"]) {
+            config.oracle_password = database["password"].as<std::string>();
+        } else if (!config.oracle_password_env.empty()) {
+            const char* password = std::getenv(config.oracle_password_env.c_str());
+            if (password != nullptr) {
+                config.oracle_password = password;
+            }
+        }
+        if (database["connect_string"]) {
+            config.oracle_connect_string = database["connect_string"].as<std::string>();
         }
     }
 

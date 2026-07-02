@@ -96,6 +96,12 @@ registry:
   backend: "oracle"
   table: "ZTE_CORE_INGESTION_REGISTRY"
   stale_in_progress_ttl_min: 120
+  manage_indexes_on_bulk_load: true
+  bulk_load_indexes:
+    - "IDX_ZTE_CORE_PARENT_FILE"
+    - "IDX_ZTE_CORE_CATALOG_STATUS"
+    - "IDX_ZTE_CORE_UPDATED_AT"
+    - "IDX_ZTE_CORE_BATCH_ID"
 
 database:
   type: "oracle"

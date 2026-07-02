@@ -30,6 +30,15 @@ struct IngestionConfig {
     std::filesystem::path state_dir = "./state";
     std::filesystem::path registry_file = "./state/registry.tsv";
 
+    std::string registry_backend = "file";
+    std::string oracle_username;
+    std::string oracle_password;
+    std::string oracle_password_env = "ORACLE_PASSWORD";
+    std::string oracle_connect_string;
+    std::string oracle_table = "ZTE_CORE_INGESTION_REGISTRY";
+    bool oracle_manage_indexes_on_bulk_load = false;
+    std::vector<std::string> oracle_bulk_load_indexes;
+
     bool recursive_scan = true;
     bool retry_failed_extract = true;
     bool delete_input_archives_on_retention = false;
