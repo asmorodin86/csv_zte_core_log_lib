@@ -31,13 +31,21 @@ struct IngestionConfig {
     std::filesystem::path registry_file = "./state/registry.tsv";
 
     std::string registry_backend = "file";
-    std::string oracle_username;
-    std::string oracle_password;
-    std::string oracle_password_env = "ORACLE_PASSWORD";
-    std::string oracle_connect_string;
-    std::string oracle_table = "ZTE_CORE_INGESTION_REGISTRY";
-    bool oracle_manage_indexes_on_bulk_load = false;
-    std::vector<std::string> oracle_bulk_load_indexes;
+    std::string database_type = "oracle";
+    std::string database_host = "127.0.0.1";
+    int database_port = 0;
+    std::string database_name;
+    std::string database_schema;
+    std::string database_username;
+    std::string database_password;
+    std::string database_password_env = "DB_PASSWORD";
+    std::string database_connect_string;
+    std::string database_odbc_connection_string;
+    std::string registry_table = "ZTE_CORE_INGESTION_REGISTRY";
+    bool manage_indexes_on_bulk_load = false;
+    std::vector<std::string> bulk_load_indexes;
+    std::vector<std::string> bulk_load_begin_sql;
+    std::vector<std::string> bulk_load_end_sql;
 
     bool recursive_scan = true;
     bool retry_failed_extract = true;

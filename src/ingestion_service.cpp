@@ -279,7 +279,7 @@ FileMeta meta_from_record(const RegistryRecord& record) {
 FileMeta operation_meta(const IngestionConfig& config, const std::string& operation) {
     FileMeta meta;
     meta.file_name = operation;
-    meta.file_path = config.oracle_table;
+    meta.file_path = config.registry_table;
     meta.source_name = config.app_name;
     meta.md5 = operation;
     meta.catalog = config.base_catalog;
@@ -571,9 +571,9 @@ void IngestionService::begin_bulk_load() {
 
     try {
         registry->begin_bulk_load();
-        logger_.info("ORACLE_BULK_LOAD_BEGIN", meta, "Bulk load indexes disabled or no-op for current registry backend");
+        logger_.info("DB_BULK_LOAD_BEGIN", meta, "Bulk load indexes disabled or no-op for current registry backend");
     } catch (const std::exception& ex) {
-        logger_.error("ORACLE_BULK_LOAD_BEGIN_FAILED", meta, ErrorInfo{"ORACLE_BULK_LOAD_BEGIN_FAILED", ex.what(), "oracle_index_management", std::nullopt});
+        logger_.error("DB_BULK_LOAD_BEGIN_FAILED", meta, ErrorInfo{"DB_BULK_LOAD_BEGIN_FAILED", ex.what(), "database_index_management", std::nullopt});
         throw;
     }
 }
@@ -584,9 +584,9 @@ void IngestionService::end_bulk_load() {
 
     try {
         registry->end_bulk_load();
-        logger_.info("ORACLE_BULK_LOAD_END", meta, "Bulk load indexes rebuilt or no-op for current registry backend");
+        logger_.info("DB_BULK_LOAD_END", meta, "Bulk load indexes rebuilt or no-op for current registry backend");
     } catch (const std::exception& ex) {
-        logger_.error("ORACLE_BULK_LOAD_END_FAILED", meta, ErrorInfo{"ORACLE_BULK_LOAD_END_FAILED", ex.what(), "oracle_index_management", std::nullopt});
+        logger_.error("DB_BULK_LOAD_END_FAILED", meta, ErrorInfo{"DB_BULK_LOAD_END_FAILED", ex.what(), "database_index_management", std::nullopt});
         throw;
     }
 }

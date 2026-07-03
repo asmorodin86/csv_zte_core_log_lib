@@ -43,6 +43,14 @@ std::string validate_identifier(const std::string& value, const std::string& lab
     return value;
 }
 
+std::string registry_table_name(const IngestionConfig& config) {
+    const auto table = validate_identifier(config.registry_table, "oracle table");
+    if (!config.database_schema.empty() && table.find('.') == std::string::npos) {
+        return validate_identifier(config.database_schema, "database schema") + "." + table;
+    }
+    return table;
+}
+
 std::string quote_status_list(const std::vector<ProcessingStatus>& statuses) {
     if (statuses.empty()) {
         return "'__NO_STATUS__'";
@@ -70,14 +78,14 @@ std::string from_buffer(const std::array<char, N>& buffer) {
 struct OracleStateRegistry::Impl {
     explicit Impl(IngestionConfig cfg)
         : config(std::move(cfg)),
-          table(validate_identifier(config.oracle_table, "oracle table")) {
-        if (config.oracle_username.empty()) {
+          table(registry_table_name(config)) {
+        if (config.database_username.empty()) {
             throw std::runtime_error("Oracle username is empty");
         }
-        if (config.oracle_password.empty()) {
+        if (config.database_password.empty()) {
             throw std::runtime_error("Oracle password is empty; set database.password or password_env");
         }
-        if (config.oracle_connect_string.empty()) {
+        if (config.database_connect_string.empty()) {
             throw std::runtime_error("Oracle connect_string is empty");
         }
 
@@ -90,8 +98,8 @@ struct OracleStateRegistry::Impl {
         check(OCIServerAttach(
                   server,
                   err,
-                  reinterpret_cast<const OraText*>(config.oracle_connect_string.c_str()),
-                  static_cast<sb4>(config.oracle_connect_string.size()),
+                  reinterpret_cast<const OraText*>(config.database_connect_string.c_str()),
+                  static_cast<sb4>(config.database_connect_string.size()),
                   OCI_DEFAULT),
               "OCIServerAttach");
 
@@ -99,16 +107,16 @@ struct OracleStateRegistry::Impl {
         check(OCIAttrSet(
                   session,
                   OCI_HTYPE_SESSION,
-                  const_cast<char*>(config.oracle_username.c_str()),
-                  static_cast<ub4>(config.oracle_username.size()),
+                  const_cast<char*>(config.database_username.c_str()),
+                  static_cast<ub4>(config.database_username.size()),
                   OCI_ATTR_USERNAME,
                   err),
               "OCIAttrSet username");
         check(OCIAttrSet(
                   session,
                   OCI_HTYPE_SESSION,
-                  const_cast<char*>(config.oracle_password.c_str()),
-                  static_cast<ub4>(config.oracle_password.size()),
+                  const_cast<char*>(config.database_password.c_str()),
+                  static_cast<ub4>(config.database_password.size()),
                   OCI_ATTR_PASSWORD,
                   err),
               "OCIAttrSet password");
@@ -397,22 +405,36 @@ std::vector<RegistryRecord> OracleStateRegistry::list_csv_by_statuses(const std:
 }
 
 void OracleStateRegistry::begin_bulk_load() const {
-    if (!impl_->config.oracle_manage_indexes_on_bulk_load) {
+    if (!impl_->config.manage_indexes_on_bulk_load) {
+        return;
+    }
+
+    if (!impl_->config.bulk_load_begin_sql.empty()) {
+        for (const auto& sql : impl_->config.bulk_load_begin_sql) {
+            impl_->execute_sql(sql);
+        }
         return;
     }
 
     impl_->execute_sql("ALTER SESSION SET SKIP_UNUSABLE_INDEXES=TRUE");
-    for (const auto& index_name : impl_->config.oracle_bulk_load_indexes) {
+    for (const auto& index_name : impl_->config.bulk_load_indexes) {
         impl_->execute_sql("ALTER INDEX " + validate_identifier(index_name, "bulk load index") + " UNUSABLE");
     }
 }
 
 void OracleStateRegistry::end_bulk_load() const {
-    if (!impl_->config.oracle_manage_indexes_on_bulk_load) {
+    if (!impl_->config.manage_indexes_on_bulk_load) {
         return;
     }
 
-    for (const auto& index_name : impl_->config.oracle_bulk_load_indexes) {
+    if (!impl_->config.bulk_load_end_sql.empty()) {
+        for (const auto& sql : impl_->config.bulk_load_end_sql) {
+            impl_->execute_sql(sql);
+        }
+        return;
+    }
+
+    for (const auto& index_name : impl_->config.bulk_load_indexes) {
         impl_->execute_sql("ALTER INDEX " + validate_identifier(index_name, "bulk load index") + " REBUILD");
     }
 }

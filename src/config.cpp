@@ -116,35 +116,68 @@ IngestionConfig load_config(const std::filesystem::path& config_path) {
             config.registry_backend = lower(registry["backend"].as<std::string>());
         }
         if (registry["table"]) {
-            config.oracle_table = registry["table"].as<std::string>();
+            config.registry_table = registry["table"].as<std::string>();
         }
         if (registry["manage_indexes_on_bulk_load"]) {
-            config.oracle_manage_indexes_on_bulk_load = registry["manage_indexes_on_bulk_load"].as<bool>();
+            config.manage_indexes_on_bulk_load = registry["manage_indexes_on_bulk_load"].as<bool>();
         }
         if (registry["bulk_load_indexes"]) {
-            config.oracle_bulk_load_indexes = read_string_list(registry["bulk_load_indexes"]);
+            config.bulk_load_indexes = read_string_list(registry["bulk_load_indexes"]);
+        }
+        if (registry["bulk_load_begin_sql"]) {
+            config.bulk_load_begin_sql = read_string_list(registry["bulk_load_begin_sql"]);
+        }
+        if (registry["bulk_load_end_sql"]) {
+            config.bulk_load_end_sql = read_string_list(registry["bulk_load_end_sql"]);
         }
     }
 
     const auto database = root["database"];
     if (database) {
+        if (database["type"]) {
+            config.database_type = lower(database["type"].as<std::string>());
+        }
+        if (database["host"]) {
+            config.database_host = database["host"].as<std::string>();
+        }
+        if (database["port"]) {
+            config.database_port = database["port"].as<int>();
+        }
+        if (database["dbname"]) {
+            config.database_name = database["dbname"].as<std::string>();
+        }
+        if (database["database"]) {
+            config.database_name = database["database"].as<std::string>();
+        }
+        if (database["schema"]) {
+            config.database_schema = database["schema"].as<std::string>();
+        }
         if (database["user"]) {
-            config.oracle_username = database["user"].as<std::string>();
+            config.database_username = database["user"].as<std::string>();
         }
         if (database["password_env"]) {
-            config.oracle_password_env = database["password_env"].as<std::string>();
+            config.database_password_env = database["password_env"].as<std::string>();
         }
         if (database["password"]) {
-            config.oracle_password = database["password"].as<std::string>();
-        } else if (!config.oracle_password_env.empty()) {
-            const char* password = std::getenv(config.oracle_password_env.c_str());
+            config.database_password = database["password"].as<std::string>();
+        } else if (!config.database_password_env.empty()) {
+            const char* password = std::getenv(config.database_password_env.c_str());
             if (password != nullptr) {
-                config.oracle_password = password;
+                config.database_password = password;
             }
         }
         if (database["connect_string"]) {
-            config.oracle_connect_string = database["connect_string"].as<std::string>();
+            config.database_connect_string = database["connect_string"].as<std::string>();
         }
+        if (database["odbc_connection_string"]) {
+            config.database_odbc_connection_string = database["odbc_connection_string"].as<std::string>();
+        }
+    }
+
+    if (config.database_type == "postgresql") {
+        config.database_type = "postgres";
+    } else if (config.database_type == "sqlserver" || config.database_type == "ms_sql" || config.database_type == "mssqlserver") {
+        config.database_type = "mssql";
     }
 
     const auto logging = root["logging"];

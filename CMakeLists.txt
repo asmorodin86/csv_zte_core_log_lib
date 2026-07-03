@@ -9,6 +9,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(spdlog REQUIRED)
 find_package(yaml-cpp REQUIRED)
 option(INGESTION_WITH_ORACLE_OCI "Build Oracle OCI state registry backend" OFF)
+option(INGESTION_WITH_POSTGRES_LIBPQ "Build PostgreSQL/GreenPlum libpq state registry backend" OFF)
+option(INGESTION_WITH_ODBC "Build ODBC state registry backend for MS SQL Server" OFF)
 
 if (TARGET yaml-cpp::yaml-cpp)
     set(YAML_CPP_TARGET yaml-cpp::yaml-cpp)
@@ -50,6 +52,24 @@ if (INGESTION_WITH_ORACLE_OCI)
     target_include_directories(csv_zte_core_log_lib PRIVATE ${OCI_INCLUDE_DIR})
     target_link_libraries(csv_zte_core_log_lib PUBLIC ${OCI_LIBRARY})
     target_compile_definitions(csv_zte_core_log_lib PUBLIC INGESTION_WITH_ORACLE_OCI=1)
+endif()
+
+if (INGESTION_WITH_POSTGRES_LIBPQ)
+    find_package(PostgreSQL REQUIRED)
+
+    target_sources(csv_zte_core_log_lib PRIVATE src/postgres_state_registry.cpp)
+    target_include_directories(csv_zte_core_log_lib PRIVATE ${PostgreSQL_INCLUDE_DIRS})
+    target_link_libraries(csv_zte_core_log_lib PUBLIC ${PostgreSQL_LIBRARIES})
+    target_compile_definitions(csv_zte_core_log_lib PUBLIC INGESTION_WITH_POSTGRES_LIBPQ=1)
+endif()
+
+if (INGESTION_WITH_ODBC)
+    find_package(ODBC REQUIRED)
+
+    target_sources(csv_zte_core_log_lib PRIVATE src/odbc_state_registry.cpp)
+    target_include_directories(csv_zte_core_log_lib PRIVATE ${ODBC_INCLUDE_DIRS})
+    target_link_libraries(csv_zte_core_log_lib PUBLIC ${ODBC_LIBRARIES})
+    target_compile_definitions(csv_zte_core_log_lib PUBLIC INGESTION_WITH_ODBC=1)
 endif()
 
 target_include_directories(csv_zte_core_log_lib PUBLIC

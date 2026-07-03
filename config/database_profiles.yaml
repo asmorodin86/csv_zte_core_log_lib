@@ -1,0 +1,69 @@
+# Copy one profile into config/app.yaml:
+# - registry.backend controls where the file-processing registry is stored.
+# - database.type tells the loader/database backend which DBMS is selected.
+
+oracle:
+  registry:
+    backend: "oracle"
+    table: "ZTE_CORE_INGESTION_REGISTRY"
+    manage_indexes_on_bulk_load: true
+    bulk_load_indexes:
+      - "IDX_ZTE_CORE_PARENT_FILE"
+      - "IDX_ZTE_CORE_CATALOG_STATUS"
+      - "IDX_ZTE_CORE_UPDATED_AT"
+      - "IDX_ZTE_CORE_BATCH_ID"
+  database:
+    type: "oracle"
+    connect_string: "host:1521/service"
+    schema: "INGESTION"
+    user: "INGEST_USER"
+    password_env: "ORACLE_PASSWORD"
+
+postgres:
+  registry:
+    backend: "postgres"
+    table: "zte_core_ingestion_registry"
+    manage_indexes_on_bulk_load: false
+  database:
+    type: "postgres"
+    host: "127.0.0.1"
+    port: 5432
+    dbname: "ingestion"
+    schema: "public"
+    user: "ingest_user"
+    password_env: "POSTGRES_PASSWORD"
+
+greenplum:
+  registry:
+    backend: "greenplum"
+    table: "zte_core_ingestion_registry"
+    manage_indexes_on_bulk_load: false
+  database:
+    type: "greenplum"
+    host: "127.0.0.1"
+    port: 5432
+    dbname: "ingestion"
+    schema: "public"
+    user: "ingest_user"
+    password_env: "GREENPLUM_PASSWORD"
+
+mssql:
+  registry:
+    backend: "mssql"
+    table: "ZTE_CORE_INGESTION_REGISTRY"
+    manage_indexes_on_bulk_load: true
+    bulk_load_indexes:
+      - "IDX_ZTE_CORE_PARENT_FILE"
+      - "IDX_ZTE_CORE_CATALOG_STATUS"
+      - "IDX_ZTE_CORE_UPDATED_AT"
+      - "IDX_ZTE_CORE_BATCH_ID"
+  database:
+    type: "mssql"
+    host: "127.0.0.1"
+    port: 1433
+    dbname: "ingestion"
+    schema: "dbo"
+    user: "ingest_user"
+    password_env: "MSSQL_PASSWORD"
+    # Optional. If omitted, the library builds the ODBC string from host/port/dbname/user/password_env.
+    # odbc_connection_string: "Driver={ODBC Driver 18 for SQL Server};Server=127.0.0.1,1433;Database=ingestion;UID=ingest_user;PWD=<password>;TrustServerCertificate=yes;"

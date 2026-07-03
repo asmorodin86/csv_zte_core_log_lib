@@ -17,12 +17,20 @@ It handles the operational layer around your loader:
 ```text
 CMakeLists.txt
 config/app.yaml
+config/database_profiles.yaml
 sql/zte_core_ingestion_registry.sql
+sql/oracle/zte_core_ingestion_registry.sql
+sql/postgresql/zte_core_ingestion_registry.sql
+sql/greenplum/zte_core_ingestion_registry.sql
+sql/mssql/zte_core_ingestion_registry.sql
+scripts/init_registry.sh
 
 include/ingestion/
   config.hpp
   ingestion_service.hpp
+  odbc_state_registry.hpp
   oracle_state_registry.hpp
+  postgres_state_registry.hpp
   state_registry.hpp
   models.hpp
   logger.hpp
@@ -33,7 +41,9 @@ include/ingestion/
 src/
   config.cpp
   ingestion_service.cpp
+  odbc_state_registry.cpp
   oracle_state_registry.cpp
+  postgres_state_registry.cpp
   state_registry.cpp
   logger.cpp
   file_processor.cpp
@@ -52,6 +62,8 @@ Target:
 - `yaml-cpp`
 - system `unzip` command
 - Oracle Instant Client SDK, only when building with OCI backend
+- PostgreSQL `libpq` headers/libs, only when building PostgreSQL or GreenPlum backend
+- unixODBC and Microsoft ODBC Driver, only when building MS SQL Server backend
 
 There is no separate CMake standard named C++21. Use C++20.
 
@@ -69,6 +81,40 @@ export LD_LIBRARY_PATH="$ORACLE_HOME:${LD_LIBRARY_PATH}"
 cmake -S . -B build \
   -DCMAKE_BUILD_TYPE=Release \
   -DINGESTION_WITH_ORACLE_OCI=ON \
+  -DOCI_INCLUDE_DIR="$ORACLE_HOME/sdk/include" \
+  -DOCI_LIBRARY="$ORACLE_HOME/libclntsh.so"
+
+cmake --build build -j
+```
+
+Build with PostgreSQL/GreenPlum backend:
+
+```bash
+cmake -S . -B build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DINGESTION_WITH_POSTGRES_LIBPQ=ON
+
+cmake --build build -j
+```
+
+Build with MS SQL Server backend:
+
+```bash
+cmake -S . -B build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DINGESTION_WITH_ODBC=ON
+
+cmake --build build -j
+```
+
+Build with all database backends:
+
+```bash
+cmake -S . -B build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DINGESTION_WITH_ORACLE_OCI=ON \
+  -DINGESTION_WITH_POSTGRES_LIBPQ=ON \
+  -DINGESTION_WITH_ODBC=ON \
   -DOCI_INCLUDE_DIR="$ORACLE_HOME/sdk/include" \
   -DOCI_LIBRARY="$ORACLE_HOME/libclntsh.so"
 
@@ -104,11 +150,13 @@ data/failed/ZTE/Core/<network_element>/<object_type>/YYYY/MM/DD/<archive_id>/*.c
 data/skipped/ZTE/Core/<network_element>/<object_type>/YYYY/MM/DD/<archive_id>/*.csv
 ```
 
-State registry:
+State registry, when `registry.backend: "file"`:
 
 ```text
 state/registry.tsv
 ```
+
+When `registry.backend` is `oracle`, `postgres`, `greenplum`, or `mssql`, the same registry is stored in the configured database table.
 
 Logs:
 
@@ -146,7 +194,7 @@ Print CSV files that are not loaded yet:
 ./build/example_run --config config/app.yaml pending
 ```
 
-Optional commands around a mass Oracle load:
+Optional commands around a mass database load:
 
 ```bash
 ./build/example_run --config config/app.yaml begin-load
@@ -164,10 +212,10 @@ Commands for your external loader:
 ```bash
 ./build/example_run --config config/app.yaml mark-processing "<csv-id-or-path>" "<batch-id>"
 ./build/example_run --config config/app.yaml begin-load
-# external Oracle loader reads the CSV and inserts rows
+# external loader reads the CSV and inserts rows into the configured target database
 ./build/example_run --config config/app.yaml end-load
-./build/example_run --config config/app.yaml mark-loaded "<csv-id-or-path>" 12500 "loaded to Oracle"
-./build/example_run --config config/app.yaml mark-failed "<csv-id-or-path>" "Oracle insert failed"
+./build/example_run --config config/app.yaml mark-loaded "<csv-id-or-path>" 12500 "loaded to target database"
+./build/example_run --config config/app.yaml mark-failed "<csv-id-or-path>" "target database insert failed"
 ./build/example_run --config config/app.yaml mark-skipped "<csv-id-or-path>" "manual skip"
 ```
 
@@ -194,11 +242,11 @@ for (const auto& csv : csv_files) {
     try {
         service.begin_bulk_load();
         load_window_open = true;
-        // Your external loader reads csv.path and loads it to Oracle.
+        // Your external loader reads csv.path and loads it to the configured target database.
         service.end_bulk_load();
         load_window_open = false;
 
-        service.mark_csv_loaded(csv.csv_id, 12500, "loaded to Oracle");
+        service.mark_csv_loaded(csv.csv_id, 12500, "loaded to target database");
     } catch (const std::exception& ex) {
         if (load_window_open) {
             service.end_bulk_load();
@@ -235,7 +283,24 @@ retention:
 
 ## Registry Backends
 
-File backend:
+The active database is selected in `config/app.yaml`.
+Ready-to-copy snippets are also available in:
+
+```text
+config/database_profiles.yaml
+```
+
+Supported registry backends:
+
+```text
+file
+oracle
+postgres
+greenplum
+mssql
+```
+
+File backend stores state locally:
 
 ```yaml
 registry:
@@ -246,7 +311,7 @@ registry:
 state/registry.tsv
 ```
 
-Oracle OCI backend:
+Oracle OCI:
 
 ```yaml
 registry:
@@ -262,45 +327,108 @@ registry:
 database:
   type: "oracle"
   connect_string: "host:1521/service"
+  schema: "INGESTION"
   user: "INGEST_USER"
   password_env: "ORACLE_PASSWORD"
 ```
 
-Oracle DDL:
+PostgreSQL:
+
+```yaml
+registry:
+  backend: "postgres"
+  table: "zte_core_ingestion_registry"
+  manage_indexes_on_bulk_load: false
+
+database:
+  type: "postgres"
+  host: "127.0.0.1"
+  port: 5432
+  dbname: "ingestion"
+  schema: "public"
+  user: "ingest_user"
+  password_env: "POSTGRES_PASSWORD"
+```
+
+GreenPlum:
+
+```yaml
+registry:
+  backend: "greenplum"
+  table: "zte_core_ingestion_registry"
+  manage_indexes_on_bulk_load: false
+
+database:
+  type: "greenplum"
+  host: "127.0.0.1"
+  port: 5432
+  dbname: "ingestion"
+  schema: "public"
+  user: "ingest_user"
+  password_env: "GREENPLUM_PASSWORD"
+```
+
+MS SQL Server through ODBC:
+
+```yaml
+registry:
+  backend: "mssql"
+  table: "ZTE_CORE_INGESTION_REGISTRY"
+  manage_indexes_on_bulk_load: true
+  bulk_load_indexes:
+    - "IDX_ZTE_CORE_PARENT_FILE"
+    - "IDX_ZTE_CORE_CATALOG_STATUS"
+    - "IDX_ZTE_CORE_UPDATED_AT"
+    - "IDX_ZTE_CORE_BATCH_ID"
+
+database:
+  type: "mssql"
+  host: "127.0.0.1"
+  port: 1433
+  dbname: "ingestion"
+  schema: "dbo"
+  user: "ingest_user"
+  password_env: "MSSQL_PASSWORD"
+  # Optional. If omitted, host/port/dbname/user/password_env are used.
+  # odbc_connection_string: "Driver={ODBC Driver 18 for SQL Server};Server=127.0.0.1,1433;Database=ingestion;UID=ingest_user;PWD=<password>;TrustServerCertificate=yes;"
+```
+
+DDL scripts:
 
 ```text
-sql/zte_core_ingestion_registry.sql
+sql/oracle/zte_core_ingestion_registry.sql
+sql/postgresql/zte_core_ingestion_registry.sql
+sql/greenplum/zte_core_ingestion_registry.sql
+sql/mssql/zte_core_ingestion_registry.sql
 ```
 
-During `prepare()` the Oracle backend can disable only the indexes listed in `bulk_load_indexes`.
-This happens lazily: indexes are touched only when a new or retried archive is actually being registered/extracted.
-Before disabling them, the backend runs:
+Initialize registry table:
 
-```sql
-ALTER SESSION SET SKIP_UNUSABLE_INDEXES=TRUE
+```bash
+scripts/init_registry.sh oracle
+scripts/init_registry.sh postgres
+scripts/init_registry.sh greenplum
+scripts/init_registry.sh mssql
 ```
 
-```sql
-ALTER INDEX <index> UNUSABLE
+Index behavior:
+
+- Oracle: `begin-load` runs `ALTER SESSION SET SKIP_UNUSABLE_INDEXES=TRUE`, then `ALTER INDEX <index> UNUSABLE`; `end-load` runs `ALTER INDEX <index> REBUILD`.
+- MS SQL Server: `begin-load` runs `ALTER INDEX <index> ON <table> DISABLE`; `end-load` runs `ALTER INDEX <index> ON <table> REBUILD`.
+- PostgreSQL and GreenPlum: there is no safe native `ALTER INDEX DISABLE`; use `bulk_load_begin_sql` and `bulk_load_end_sql` if you really need custom drop/recreate or maintenance commands.
+
+Example custom SQL for PostgreSQL/GreenPlum:
+
+```yaml
+registry:
+  manage_indexes_on_bulk_load: true
+  bulk_load_begin_sql:
+    - "DROP INDEX IF EXISTS idx_target_table_col1"
+  bulk_load_end_sql:
+    - "CREATE INDEX idx_target_table_col1 ON target_table (col1)"
 ```
 
-At the end of `prepare()` it rebuilds them:
-
-```sql
-ALTER INDEX <index> REBUILD
-```
-
-For an external loader you can also call explicit commands before and after the load:
-
-```text
-begin-load
-end-load
-```
-
-`begin-load` disables the configured indexes, and `end-load` rebuilds them.
-If the actual loader uses its own Oracle session, set `SKIP_UNUSABLE_INDEXES=TRUE` in that loader session as well.
-
-Status updates do not disable or rebuild indexes:
+Status updates do not disable, drop, or rebuild indexes:
 
 ```text
 mark-processing

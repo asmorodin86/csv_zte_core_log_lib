@@ -93,6 +93,7 @@ deduplication:
   skip_if_already_success: true
 
 registry:
+  # supported: file, oracle, postgres, greenplum, mssql
   backend: "oracle"
   table: "ZTE_CORE_INGESTION_REGISTRY"
   stale_in_progress_ttl_min: 120
@@ -102,10 +103,20 @@ registry:
     - "IDX_ZTE_CORE_CATALOG_STATUS"
     - "IDX_ZTE_CORE_UPDATED_AT"
     - "IDX_ZTE_CORE_BATCH_ID"
+  # For PostgreSQL/GreenPlum use explicit SQL here if index maintenance is required.
+  # PostgreSQL does not have native ALTER INDEX DISABLE.
+  bulk_load_begin_sql: []
+  bulk_load_end_sql: []
 
 database:
+  # supported: oracle, postgres, greenplum, mssql
   type: "oracle"
+  host: "127.0.0.1"
+  port: 1521
+  dbname: "ingestion"
   connect_string: "host:1521/service"
+  # For MS SQL Server through ODBC you can set a full connection string:
+  # odbc_connection_string: "Driver={ODBC Driver 18 for SQL Server};Server=127.0.0.1,1433;Database=ingestion;UID=ingest_user;PWD=<password>;TrustServerCertificate=yes;"
   schema: "INGESTION"
   user: "INGEST_USER"
   password_env: "ORACLE_PASSWORD"

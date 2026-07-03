@@ -1,5 +1,7 @@
 #include "ingestion/state_registry.hpp"
 #include "ingestion/oracle_state_registry.hpp"
+#include "ingestion/postgres_state_registry.hpp"
+#include "ingestion/odbc_state_registry.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -258,6 +260,20 @@ std::unique_ptr<IStateRegistry> make_state_registry(const IngestionConfig& confi
         return std::make_unique<OracleStateRegistry>(config);
 #else
         throw std::runtime_error("Oracle registry backend requested, but the library was built without INGESTION_WITH_ORACLE_OCI=ON");
+#endif
+    }
+    if (backend == "postgres" || backend == "postgresql" || backend == "greenplum") {
+#ifdef INGESTION_WITH_POSTGRES_LIBPQ
+        return std::make_unique<PostgresStateRegistry>(config);
+#else
+        throw std::runtime_error("PostgreSQL/GreenPlum registry backend requested, but the library was built without INGESTION_WITH_POSTGRES_LIBPQ=ON");
+#endif
+    }
+    if (backend == "mssql" || backend == "sqlserver" || backend == "ms_sql" || backend == "mssqlserver") {
+#ifdef INGESTION_WITH_ODBC
+        return std::make_unique<OdbcStateRegistry>(config);
+#else
+        throw std::runtime_error("MS SQL Server registry backend requested, but the library was built without INGESTION_WITH_ODBC=ON");
 #endif
     }
 
