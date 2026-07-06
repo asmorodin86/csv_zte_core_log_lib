@@ -2,9 +2,14 @@
 
 #include <yaml-cpp/yaml.h>
 
+#ifdef INGESTION_WITH_START_CONFIGURATION
+#include <StartConfiguration/StartConfiguration.h>
+#endif
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <filesystem>
 #include <stdexcept>
 
 namespace ingestion {
@@ -28,6 +33,224 @@ std::vector<std::string> read_string_list(const YAML::Node& node) {
     return values;
 }
 
+std::string upper(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::toupper(ch));
+    });
+    return value;
+}
+
+std::filesystem::path resolve_config_path(const std::filesystem::path& config_path, const std::filesystem::path& value) {
+    if (value.empty() || value.is_absolute()) {
+        return value;
+    }
+    return config_path.parent_path() / value;
+}
+
+std::filesystem::path getenv_path(const std::string& name) {
+    if (name.empty()) {
+        return {};
+    }
+    const char* value = std::getenv(name.c_str());
+    return value != nullptr ? std::filesystem::path(value) : std::filesystem::path{};
+}
+
+ObjectRule object_rule_from_template(const std::string& file_template) {
+    const auto normalized = lower(file_template);
+    ObjectRule rule;
+    rule.name = upper(file_template);
+    rule.pattern = normalized + "*.zip";
+
+    if (normalized.find("osh_vlr") != std::string::npos) {
+        rule.network_element = "MSC_OSH_VLR";
+    } else if (normalized.find("vlr") != std::string::npos) {
+        rule.network_element = "MSC_VLR";
+    } else {
+        rule.network_element = "Unknown";
+    }
+
+    if (normalized.find("lac") != std::string::npos) {
+        rule.object_type = "LAC_Subscribers";
+    } else if (normalized.find("subscribers") != std::string::npos) {
+        rule.object_type = "Subscribers";
+    } else {
+        rule.object_type = "Unknown";
+    }
+
+    return rule;
+}
+
+#ifdef INGESTION_WITH_START_CONFIGURATION
+void apply_common_database_config(IngestionConfig& config, const start_configuration::IDatabaseConfig& database_config) {
+    config.database_type = lower(database_config.databaseType());
+    if (config.database_type == "sqlserver") {
+        config.database_type = "mssql";
+    }
+    config.registry_backend = config.database_type;
+    config.database_connect_string = database_config.effectiveDataSource();
+    config.database_username = database_config.effectiveUser();
+    config.database_password = database_config.effectivePassword();
+}
+
+void apply_oracle_config(IngestionConfig& config, const std::filesystem::path& path) {
+    start_configuration::OracleConfig db;
+    std::string error;
+    if (!start_configuration::OracleConfig::loadFromFile(path.string(), db, &error)) {
+        throw std::runtime_error("Cannot load StartConfiguration Oracle config '" + path.string() + "': " + error);
+    }
+    const auto errors = db.validate();
+    if (!errors.empty()) {
+        throw std::runtime_error("Invalid StartConfiguration Oracle config '" + path.string() + "': " + errors.front());
+    }
+
+    apply_common_database_config(config, db);
+    config.app_name = db.meta.app_name;
+    config.timezone = db.session.time_zone;
+    config.database_password_env = db.auth.password_env;
+    config.database_schema = db.session.current_schema;
+}
+
+void apply_postgres_config(IngestionConfig& config, const std::filesystem::path& path) {
+    start_configuration::PostgresConfig db;
+    std::string error;
+    if (!start_configuration::PostgresConfig::loadFromFile(path.string(), db, &error)) {
+        throw std::runtime_error("Cannot load StartConfiguration PostgreSQL config '" + path.string() + "': " + error);
+    }
+    const auto errors = db.validate();
+    if (!errors.empty()) {
+        throw std::runtime_error("Invalid StartConfiguration PostgreSQL config '" + path.string() + "': " + errors.front());
+    }
+
+    apply_common_database_config(config, db);
+    config.app_name = db.meta.app_name;
+    config.database_host = db.postgres.host;
+    config.database_port = db.postgres.port;
+    config.database_name = db.postgres.database;
+    config.database_password_env = db.auth.password_env;
+    config.database_schema = db.session.search_path;
+    config.timezone = db.session.time_zone;
+    if (!db.postgres.connection_string.empty()) {
+        config.database_connect_string = db.postgres.connection_string;
+    } else {
+        config.database_connect_string.clear();
+    }
+}
+
+void apply_greenplum_config(IngestionConfig& config, const std::filesystem::path& path) {
+    start_configuration::GreenplumConfig db;
+    std::string error;
+    if (!start_configuration::GreenplumConfig::loadFromFile(path.string(), db, &error)) {
+        throw std::runtime_error("Cannot load StartConfiguration GreenPlum config '" + path.string() + "': " + error);
+    }
+    const auto errors = db.validate();
+    if (!errors.empty()) {
+        throw std::runtime_error("Invalid StartConfiguration GreenPlum config '" + path.string() + "': " + errors.front());
+    }
+
+    apply_common_database_config(config, db);
+    config.app_name = db.meta.app_name;
+    config.database_host = db.greenplum.coordinator_host;
+    config.database_port = db.greenplum.port;
+    config.database_name = db.greenplum.database;
+    config.database_password_env = db.auth.password_env;
+    config.database_schema = db.session.search_path;
+    config.timezone = db.session.time_zone;
+    if (!db.greenplum.connection_string.empty()) {
+        config.database_connect_string = db.greenplum.connection_string;
+    } else {
+        config.database_connect_string.clear();
+    }
+}
+
+void apply_sqlserver_config(IngestionConfig& config, const std::filesystem::path& path) {
+    start_configuration::SqlServerConfig db;
+    std::string error;
+    if (!start_configuration::SqlServerConfig::loadFromFile(path.string(), db, &error)) {
+        throw std::runtime_error("Cannot load StartConfiguration SQL Server config '" + path.string() + "': " + error);
+    }
+    const auto errors = db.validate();
+    if (!errors.empty()) {
+        throw std::runtime_error("Invalid StartConfiguration SQL Server config '" + path.string() + "': " + errors.front());
+    }
+
+    apply_common_database_config(config, db);
+    config.database_type = "mssql";
+    config.registry_backend = "mssql";
+    config.app_name = db.meta.app_name;
+    config.database_host = db.sqlserver.server;
+    config.database_port = db.sqlserver.port;
+    config.database_name = db.sqlserver.database;
+    config.database_password_env = db.auth.password_env;
+    config.database_schema = config.database_schema.empty() ? "dbo" : config.database_schema;
+    if (!db.sqlserver.connection_string.empty()) {
+        config.database_odbc_connection_string = db.sqlserver.connection_string;
+    } else {
+        config.database_connect_string.clear();
+        config.database_odbc_connection_string.clear();
+    }
+}
+
+void apply_start_configuration(IngestionConfig& config, const std::filesystem::path& config_path) {
+    if (!config.start_configuration_enabled) {
+        return;
+    }
+
+    auto config_dir = resolve_config_path(config_path, config.start_configuration_config_dir);
+    if (config_dir.empty()) {
+        config_dir = getenv_path(config.start_configuration_config_dir_env);
+    }
+    if (config_dir.empty()) {
+        throw std::runtime_error("start_configuration is enabled, but config_dir is empty and env '" + config.start_configuration_config_dir_env + "' is not set");
+    }
+
+    start_configuration::ExportDirProperties dir_properties((config_dir / "ExportDirProperties.json").string());
+    const auto group_dirs = dir_properties.getGroupDirs(config.start_configuration_group);
+    config.input_dir = group_dirs.exportDir;
+    config.extracted_dir = group_dirs.extractDir;
+    config.archive_dir = std::filesystem::path(group_dirs.base) / "Archive";
+    config.loaded_dir = std::filesystem::path(group_dirs.base) / "Loaded";
+    config.failed_dir = std::filesystem::path(group_dirs.base) / "Failed";
+    config.skipped_dir = std::filesystem::path(group_dirs.base) / "Skipped";
+    config.state_dir = std::filesystem::path(group_dirs.base) / "State";
+    config.registry_file = config.state_dir / "registry.tsv";
+
+    start_configuration::ExportFilesProperties file_properties((config_dir / "ExportFilesProperties.json").string(), group_dirs.exportDir);
+    config.object_rules.clear();
+    for (const auto& file_template : file_properties.getTemplates()) {
+        config.object_rules.push_back(object_rule_from_template(file_template));
+    }
+    config.allowed_extensions = {".zip"};
+
+    const auto db_type = lower(config.start_configuration_database);
+    auto db_path = !config.start_configuration_database_config.empty()
+        ? resolve_config_path(config_path, config.start_configuration_database_config)
+        : config_dir / (db_type == "mssql" || db_type == "sqlserver" ? "sqlserver.conf" : db_type + ".conf");
+    if (!config.start_configuration_database_config.empty()
+        && config.start_configuration_database_config.is_relative()
+        && !std::filesystem::exists(db_path)) {
+        db_path = config_dir / config.start_configuration_database_config;
+    }
+
+    if (db_type == "oracle" || db_type == "oci") {
+        apply_oracle_config(config, db_path);
+    } else if (db_type == "postgres" || db_type == "postgresql") {
+        apply_postgres_config(config, db_path);
+    } else if (db_type == "greenplum") {
+        apply_greenplum_config(config, db_path);
+    } else if (db_type == "mssql" || db_type == "sqlserver") {
+        apply_sqlserver_config(config, db_path);
+    } else {
+        throw std::runtime_error("Unsupported start_configuration.database: " + config.start_configuration_database);
+    }
+}
+#else
+void apply_start_configuration(IngestionConfig& config, const std::filesystem::path&) {
+    if (config.start_configuration_enabled) {
+        throw std::runtime_error("start_configuration is enabled, but the library was built without INGESTION_WITH_START_CONFIGURATION=ON");
+    }
+}
+#endif
+
 } // namespace
 
 IngestionConfig load_config(const std::filesystem::path& config_path) {
@@ -47,6 +270,28 @@ IngestionConfig load_config(const std::filesystem::path& config_path) {
         }
         if (app["timezone"]) {
             config.timezone = app["timezone"].as<std::string>();
+        }
+    }
+
+    const auto start_configuration = root["start_configuration"];
+    if (start_configuration) {
+        if (start_configuration["enabled"]) {
+            config.start_configuration_enabled = start_configuration["enabled"].as<bool>();
+        }
+        if (start_configuration["config_dir"]) {
+            config.start_configuration_config_dir = start_configuration["config_dir"].as<std::string>();
+        }
+        if (start_configuration["config_dir_env"]) {
+            config.start_configuration_config_dir_env = start_configuration["config_dir_env"].as<std::string>();
+        }
+        if (start_configuration["group"]) {
+            config.start_configuration_group = start_configuration["group"].as<std::string>();
+        }
+        if (start_configuration["database"]) {
+            config.start_configuration_database = lower(start_configuration["database"].as<std::string>());
+        }
+        if (start_configuration["database_config"]) {
+            config.start_configuration_database_config = start_configuration["database_config"].as<std::string>();
         }
     }
 
@@ -230,6 +475,12 @@ IngestionConfig load_config(const std::filesystem::path& config_path) {
             {"UNKNOWN", "*", "Unknown", "Unknown"}
         };
     }
+
+    for (auto& extension : config.allowed_extensions) {
+        extension = lower(extension);
+    }
+
+    apply_start_configuration(config, config_path);
 
     for (auto& extension : config.allowed_extensions) {
         extension = lower(extension);

@@ -12,6 +12,10 @@ It handles the operational layer around your loader:
 - writes operation logs by operation type, catalog node, year, month, and day;
 - applies a 90-day retention policy without deleting failed CSV files or error logs.
 
+Startup configuration is taken from
+[`vlr_StartConfiguration/zte_core_VLR_StartConfiguration_lib`](https://github.com/asmorodin86/vlr_StartConfiguration/tree/main/zte_core_VLR_StartConfiguration_lib)
+when `start_configuration.enabled: true`.
+
 ## Project Structure
 
 ```text
@@ -121,6 +125,20 @@ cmake -S . -B build \
 cmake --build build -j
 ```
 
+Build with local StartConfiguration checkout:
+
+```bash
+cmake -S . -B build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DINGESTION_START_CONFIGURATION_ROOT=/opt/vlr_StartConfiguration/zte_core_VLR_StartConfiguration_lib
+
+cmake --build build -j
+```
+
+If `INGESTION_START_CONFIGURATION_ROOT` is not set, CMake fetches
+`https://github.com/asmorodin86/vlr_StartConfiguration.git` and builds the
+`zte_core_VLR_StartConfiguration_lib` subproject.
+
 Artifacts:
 
 ```text
@@ -169,16 +187,66 @@ logs/global/errors/YYYY/MM/global-errors-YYYY-MM.log
 logs/global/md5/YYYY/MM/global-md5-YYYY-MM.log
 ```
 
+## StartConfiguration
+
+`config/app.yaml` now has a `start_configuration` section:
+
+```yaml
+start_configuration:
+  enabled: true
+  config_dir_env: "VLR_START_CONFIGURATION_DIR"
+  config_dir: ""
+  group: "CN"
+  database: "oracle"
+  database_config: ""
+```
+
+Set the config directory before running:
+
+```bash
+export VLR_START_CONFIGURATION_DIR=/opt/vlr_StartConfiguration/zte_core_VLR_StartConfiguration_lib/StartConfiguration/config
+```
+
+The logger reads these values directly from StartConfiguration:
+
+- export/input directory from `ExportDirProperties.json`;
+- extract directory from `ExportDirProperties.json`;
+- file templates from `ExportFilesProperties.json`;
+- selected database config from `oracle.conf`, `postgres.conf`, `greenplum.conf`, or `sqlserver.conf`;
+- database type, data source, user, password env/file resolution, schema/search path, app name, and timezone where available.
+
+The logger derives these paths from `ExportDirProperties.json.base` because they are not explicit fields in StartConfiguration yet:
+
+- archive directory: `<base>/Archive`;
+- loaded directory: `<base>/Loaded`;
+- failed directory: `<base>/Failed`;
+- skipped directory: `<base>/Skipped`;
+- state directory: `<base>/State`.
+
+Logger-only settings still live in `config/app.yaml` because they are not present in `zte_core_VLR_StartConfiguration_lib` yet:
+
+- retention policy;
+- registry table name and registry indexes;
+- local/global log split rules.
+
 ## Configured File Types
 
-`config/app.yaml` is prepared for:
+When StartConfiguration is enabled, file templates come from:
 
 ```text
-MSC_VLR_LAC_Subscribers_CSV_*.zip      -> MSC_VLR / LAC_Subscribers
-MSC_VLR_Subscribers_CSV_*.zip          -> MSC_VLR / Subscribers
-MSC_OSH_VLR_LAC_Subscribers_*.zip      -> MSC_OSH_VLR / LAC_Subscribers
-MSC_OSH_VLR_Subscribers_*.zip          -> MSC_OSH_VLR / Subscribers
+ExportFilesProperties.json
 ```
+
+Current templates:
+
+```text
+msc_vlr_lac_subscribers      -> MSC_VLR / LAC_Subscribers
+msc_vlr_subscribers          -> MSC_VLR / Subscribers
+msc_osh_vlr_lac_subscribers  -> MSC_OSH_VLR / LAC_Subscribers
+msc_osh_vlr_subscribers      -> MSC_OSH_VLR / Subscribers
+```
+
+Matching is case-insensitive and applies to `.zip` files.
 
 ## CLI Commands
 

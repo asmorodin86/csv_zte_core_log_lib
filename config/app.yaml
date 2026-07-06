@@ -4,6 +4,18 @@ app:
   timezone: "UTC"
   detailed_logging: true
 
+start_configuration:
+  enabled: true
+  # Directory with oracle.conf/postgres.conf/greenplum.conf/sqlserver.conf,
+  # ExportDirProperties.json, and ExportFilesProperties.json from zte_core_VLR_StartConfiguration_lib.
+  # Example:
+  # export VLR_START_CONFIGURATION_DIR=/opt/vlr_StartConfiguration/zte_core_VLR_StartConfiguration_lib/StartConfiguration/config
+  config_dir_env: "VLR_START_CONFIGURATION_DIR"
+  config_dir: ""
+  group: "CN"
+  database: "oracle"
+  database_config: ""
+
 catalog:
   vendor: "ZTE"
   network_domain: "Core"

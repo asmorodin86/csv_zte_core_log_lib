@@ -8,9 +8,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(spdlog REQUIRED)
 find_package(yaml-cpp REQUIRED)
+option(INGESTION_WITH_START_CONFIGURATION "Build with zte_core VLR StartConfiguration integration" ON)
 option(INGESTION_WITH_ORACLE_OCI "Build Oracle OCI state registry backend" OFF)
 option(INGESTION_WITH_POSTGRES_LIBPQ "Build PostgreSQL/GreenPlum libpq state registry backend" OFF)
 option(INGESTION_WITH_ODBC "Build ODBC state registry backend for MS SQL Server" OFF)
+set(INGESTION_START_CONFIGURATION_ROOT "" CACHE PATH "Path to vlr_StartConfiguration/zte_core_VLR_StartConfiguration_lib or repository root")
 
 if (TARGET yaml-cpp::yaml-cpp)
     set(YAML_CPP_TARGET yaml-cpp::yaml-cpp)
@@ -26,6 +28,36 @@ add_library(csv_zte_core_log_lib
     src/catalog_path_resolver.cpp
     src/file_processor.cpp
 )
+
+if (INGESTION_WITH_START_CONFIGURATION)
+    if (INGESTION_START_CONFIGURATION_ROOT)
+        if (EXISTS "${INGESTION_START_CONFIGURATION_ROOT}/zte_core_VLR_StartConfiguration_lib/CMakeLists.txt")
+            add_subdirectory(
+                "${INGESTION_START_CONFIGURATION_ROOT}/zte_core_VLR_StartConfiguration_lib"
+                "${CMAKE_BINARY_DIR}/vlr_start_configuration"
+                EXCLUDE_FROM_ALL
+            )
+        else()
+            add_subdirectory(
+                "${INGESTION_START_CONFIGURATION_ROOT}"
+                "${CMAKE_BINARY_DIR}/vlr_start_configuration"
+                EXCLUDE_FROM_ALL
+            )
+        endif()
+    else()
+        include(FetchContent)
+        FetchContent_Declare(
+            vlr_start_configuration
+            GIT_REPOSITORY https://github.com/asmorodin86/vlr_StartConfiguration.git
+            GIT_TAG main
+            SOURCE_SUBDIR zte_core_VLR_StartConfiguration_lib
+        )
+        FetchContent_MakeAvailable(vlr_start_configuration)
+    endif()
+
+    target_link_libraries(csv_zte_core_log_lib PUBLIC zte_core::VLR_StartConfiguration)
+    target_compile_definitions(csv_zte_core_log_lib PUBLIC INGESTION_WITH_START_CONFIGURATION=1)
+endif()
 
 if (INGESTION_WITH_ORACLE_OCI)
     find_path(OCI_INCLUDE_DIR

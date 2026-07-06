@@ -134,14 +134,27 @@ bool allowed_extension(const std::filesystem::path& path, const IngestionConfig&
     return std::find(config.allowed_extensions.begin(), config.allowed_extensions.end(), extension) != config.allowed_extensions.end();
 }
 
+bool allowed_archive_name(const std::filesystem::path& path, const IngestionConfig& config) {
+    const auto file_name = lower(path.filename().string());
+    for (const auto& rule : config.object_rules) {
+        if (lower(rule.name) == "unknown") {
+            continue;
+        }
+        if (wildcard_match(lower(rule.pattern), file_name)) {
+            return true;
+        }
+    }
+    return config.object_rules.empty();
+}
+
 CatalogContext classify(const std::filesystem::path& archive_path, const IngestionConfig& config) {
     CatalogContext catalog = config.base_catalog;
     catalog.network_element = "Unknown";
     catalog.object_type = "Unknown";
 
-    const auto file_name = archive_path.filename().string();
+    const auto file_name = lower(archive_path.filename().string());
     for (const auto& rule : config.object_rules) {
-        if (wildcard_match(rule.pattern, file_name)) {
+        if (wildcard_match(lower(rule.pattern), file_name)) {
             catalog.network_element = rule.network_element;
             catalog.object_type = rule.object_type;
             return catalog;
@@ -160,13 +173,13 @@ std::vector<std::filesystem::path> scan_archives(const IngestionConfig& config) 
 
     if (config.recursive_scan) {
         for (const auto& entry : std::filesystem::recursive_directory_iterator(config.input_dir, std::filesystem::directory_options::skip_permission_denied, ec)) {
-            if (entry.is_regular_file(ec) && allowed_extension(entry.path(), config)) {
+            if (entry.is_regular_file(ec) && allowed_extension(entry.path(), config) && allowed_archive_name(entry.path(), config)) {
                 archives.push_back(entry.path());
             }
         }
     } else {
         for (const auto& entry : std::filesystem::directory_iterator(config.input_dir, std::filesystem::directory_options::skip_permission_denied, ec)) {
-            if (entry.is_regular_file(ec) && allowed_extension(entry.path(), config)) {
+            if (entry.is_regular_file(ec) && allowed_extension(entry.path(), config) && allowed_archive_name(entry.path(), config)) {
                 archives.push_back(entry.path());
             }
         }

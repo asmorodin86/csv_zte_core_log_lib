@@ -19,6 +19,13 @@ struct IngestionConfig {
     std::string app_name = "zte_core_file_ingestion";
     std::string timezone = "UTC";
 
+    bool start_configuration_enabled = false;
+    std::filesystem::path start_configuration_config_dir;
+    std::string start_configuration_config_dir_env = "VLR_START_CONFIGURATION_DIR";
+    std::string start_configuration_group = "CN";
+    std::string start_configuration_database = "oracle";
+    std::filesystem::path start_configuration_database_config;
+
     CatalogContext base_catalog{"ZTE", "Core", "Unknown", "Unknown"};
     LogPaths log_paths;
     std::filesystem::path input_dir = "./data/incoming/ZTE/Core";
