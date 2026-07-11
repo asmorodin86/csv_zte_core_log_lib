@@ -2,6 +2,7 @@
 
 #include <exception>
 #include <filesystem>
+#include <iomanip>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -11,20 +12,22 @@ namespace {
 
 void print_usage() {
     std::cout
-        << "csv_zte_core_log_lib CLI\n\n"
+        << "csv_zte_core_log_lib\n"
+        << "ZTE Core VLR ZIP ingestion logger\n\n"
         << "Usage:\n"
         << "  example_run --config config/app.yaml <command> [args]\n\n"
-        << "Commands:\n"
-        << "  prepare                         Scan ZIP archives, extract new ones, print pending CSV list.\n"
-        << "  pending                         Print CSV files that are not loaded yet.\n"
-        << "  begin-load                      Disable configured database bulk-load indexes or run begin SQL.\n"
-        << "  end-load                        Rebuild configured database bulk-load indexes or run end SQL.\n"
-        << "  status <csv-id-or-path>         Print current CSV status.\n"
+        << "Main commands:\n"
+        << "  prepare                         scan ZIP archives, extract new ones, print pending CSV files\n"
+        << "  pending                         print CSV files that are not loaded yet\n"
+        << "  status <csv-id-or-path>         print current CSV status\n"
+        << "  cleanup                         apply retention policy\n\n"
+        << "Loader integration:\n"
+        << "  begin-load                      disable configured bulk-load indexes or run begin SQL\n"
+        << "  end-load                        rebuild configured bulk-load indexes or run end SQL\n"
         << "  mark-processing <id-or-path> [batch_id]\n"
         << "  mark-loaded <id-or-path> <rows_loaded> [message]\n"
         << "  mark-failed <id-or-path> <error_message>\n"
-        << "  mark-skipped <id-or-path> <reason>\n"
-        << "  cleanup                         Apply 90-day retention policy.\n";
+        << "  mark-skipped <id-or-path> <reason>\n";
 }
 
 std::filesystem::path take_config(std::vector<std::string>& args) {
@@ -51,20 +54,35 @@ std::string join_args(const std::vector<std::string>& args, std::size_t first) {
     return result;
 }
 
+std::string catalog_label(const ingestion::CatalogContext& catalog) {
+    return catalog.vendor + "/" +
+           catalog.network_domain + "/" +
+           catalog.network_element + "/" +
+           catalog.object_type;
+}
+
 void print_csv(const ingestion::CsvFile& csv) {
     std::cout
-        << csv.csv_id << " | "
-        << ingestion::to_string(csv.status) << " | "
-        << csv.catalog.vendor << "/"
-        << csv.catalog.network_domain << "/"
-        << csv.catalog.network_element << "/"
-        << csv.catalog.object_type << " | "
+        << std::left
+        << std::setw(36) << csv.csv_id << "  "
+        << std::setw(18) << ingestion::to_string(csv.status) << "  "
+        << std::setw(34) << catalog_label(csv.catalog) << "  "
         << csv.path.string();
 
     if (!csv.message.empty()) {
         std::cout << " | " << csv.message;
     }
     std::cout << '\n';
+}
+
+void print_csv_header() {
+    std::cout
+        << std::left
+        << std::setw(36) << "CSV_ID" << "  "
+        << std::setw(18) << "STATUS" << "  "
+        << std::setw(34) << "CATALOG" << "  "
+        << "PATH\n"
+        << std::string(110, '-') << '\n';
 }
 
 } // namespace
@@ -93,16 +111,25 @@ int main(int argc, char* argv[]) {
 
         if (command == "prepare") {
             const auto result = service.prepare();
-            std::cout << "archives_discovered=" << result.archives_discovered << '\n';
-            std::cout << "archives_extracted=" << result.archives_extracted << '\n';
-            std::cout << "archives_skipped=" << result.archives_skipped << '\n';
-            std::cout << "archives_failed=" << result.archives_failed << '\n';
-            std::cout << "pending_csv=" << result.pending_csv.size() << '\n';
+            std::cout
+                << "Prepare summary\n"
+                << "  archives_discovered: " << result.archives_discovered << '\n'
+                << "  archives_extracted:  " << result.archives_extracted << '\n'
+                << "  archives_skipped:    " << result.archives_skipped << '\n'
+                << "  archives_failed:     " << result.archives_failed << '\n'
+                << "  pending_csv:         " << result.pending_csv.size() << "\n\n";
+            if (!result.pending_csv.empty()) {
+                print_csv_header();
+            }
             for (const auto& csv : result.pending_csv) {
                 print_csv(csv);
             }
         } else if (command == "pending") {
-            for (const auto& csv : service.pending_csv()) {
+            const auto pending = service.pending_csv();
+            if (!pending.empty()) {
+                print_csv_header();
+            }
+            for (const auto& csv : pending) {
                 print_csv(csv);
             }
         } else if (command == "begin-load") {
@@ -120,26 +147,31 @@ int main(int argc, char* argv[]) {
                 std::cout << "UNKNOWN\n";
                 return 1;
             }
+            print_csv_header();
             print_csv(*csv);
         } else if (command == "mark-processing") {
             if (args.size() < 3) {
                 throw std::runtime_error("mark-processing requires csv id or path");
             }
+            print_csv_header();
             print_csv(service.mark_csv_processing(args[2], args.size() >= 4 ? args[3] : ""));
         } else if (command == "mark-loaded") {
             if (args.size() < 4) {
                 throw std::runtime_error("mark-loaded requires csv id/path and rows_loaded");
             }
+            print_csv_header();
             print_csv(service.mark_csv_loaded(args[2], static_cast<std::size_t>(std::stoull(args[3])), join_args(args, 4)));
         } else if (command == "mark-failed") {
             if (args.size() < 4) {
                 throw std::runtime_error("mark-failed requires csv id/path and error message");
             }
+            print_csv_header();
             print_csv(service.mark_csv_failed(args[2], join_args(args, 3)));
         } else if (command == "mark-skipped") {
             if (args.size() < 4) {
                 throw std::runtime_error("mark-skipped requires csv id/path and reason");
             }
+            print_csv_header();
             print_csv(service.mark_csv_skipped(args[2], join_args(args, 3)));
         } else if (command == "cleanup") {
             service.cleanup_retention();

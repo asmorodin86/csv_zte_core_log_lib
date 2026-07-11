@@ -1,82 +1,110 @@
 # csv_zte_core_log_lib
 
-C++20 library and CLI scaffold for ZTE Core Network ZIP ingestion logging.
+Production-ready C++ library and CLI scaffold for ZTE Core Network VLR ZIP/CSV ingestion logging.
 
-It handles the operational layer around your loader:
+The library does not parse business CSV content. It owns the operational layer around your external loader: ZIP discovery, extraction state, CSV processing status, deduplication registry, structured logs, database-backed state, and retention.
 
-- scans incoming ZIP archives;
-- extracts only archives that were not extracted before;
-- registers extracted CSV files;
-- returns the CSV files that are not loaded yet;
-- lets an external product mark CSV files as processing, loaded, failed, or skipped;
-- writes operation logs by operation type, catalog node, year, month, and day;
-- applies a 90-day retention policy without deleting failed CSV files or error logs.
+## What It Does
 
-Startup configuration is taken from
-[`vlr_StartConfiguration/zte_core_VLR_StartConfiguration_lib`](https://github.com/asmorodin86/vlr_StartConfiguration/tree/main/zte_core_VLR_StartConfiguration_lib)
-when `start_configuration.enabled: true`.
+- Finds incoming ZTE Core ZIP archives.
+- Extracts only archives that were not extracted before.
+- Registers extracted CSV files and returns the files that still need loading.
+- Lets an external loader mark files as `processing`, `loaded`, `failed`, or `skipped`.
+- Logs every operation by operation type, catalog node, year, month, and day.
+- Keeps files and logs for 90 days by default.
+- Never deletes failed CSV files or error logs.
+- Supports registry backends: local file, Oracle OCI, PostgreSQL, GreenPlum, and MS SQL Server through ODBC.
+- Can take startup paths, file templates, and database settings from `vlr_StartConfiguration/zte_core_VLR_StartConfiguration_lib`.
 
-## Project Structure
+## Flow
+
+```mermaid
+flowchart LR
+    A["Incoming ZIP"] --> B["prepare"]
+    B --> C{"Already extracted?"}
+    C -- "yes" --> D["skip archive"]
+    C -- "no" --> E["extract ZIP"]
+    E --> F["register CSV"]
+    F --> G["pending CSV list"]
+    G --> H["external loader"]
+    H --> I["mark-loaded / mark-failed / mark-skipped"]
+    I --> J["registry + structured logs"]
+```
+
+## Repository Layout
 
 ```text
-CMakeLists.txt
-config/app.yaml
-config/database_profiles.yaml
-sql/zte_core_ingestion_registry.sql
-sql/oracle/zte_core_ingestion_registry.sql
-sql/postgresql/zte_core_ingestion_registry.sql
-sql/greenplum/zte_core_ingestion_registry.sql
-sql/mssql/zte_core_ingestion_registry.sql
-scripts/init_registry.sh
+config/
+  app.yaml
+  database_profiles.yaml
 
 include/ingestion/
   config.hpp
   ingestion_service.hpp
-  odbc_state_registry.hpp
+  state_registry.hpp
   oracle_state_registry.hpp
   postgres_state_registry.hpp
-  state_registry.hpp
-  models.hpp
+  odbc_state_registry.hpp
   logger.hpp
-  md5_registry.hpp
-  file_processor.hpp
-  catalog_path_resolver.hpp
+  models.hpp
 
 src/
   config.cpp
   ingestion_service.cpp
-  odbc_state_registry.cpp
+  state_registry.cpp
   oracle_state_registry.cpp
   postgres_state_registry.cpp
-  state_registry.cpp
+  odbc_state_registry.cpp
   logger.cpp
-  file_processor.cpp
-  catalog_path_resolver.cpp
   main.cpp
+
+sql/
+  oracle/
+  postgresql/
+  greenplum/
+  mssql/
+
+scripts/
+  init_registry.sh
 ```
 
-## Build On Linux
+## Build
 
-Target:
+Target environment:
 
-- CentOS 7.5
+- CentOS 7.5 / Rocky Linux compatible deployment
 - CMake 3.29
 - C++20 compiler
 - `spdlog`
 - `yaml-cpp`
-- system `unzip` command
-- Oracle Instant Client SDK, only when building with OCI backend
-- PostgreSQL `libpq` headers/libs, only when building PostgreSQL or GreenPlum backend
-- unixODBC and Microsoft ODBC Driver, only when building MS SQL Server backend
+- system `unzip`
 
-There is no separate CMake standard named C++21. Use C++20.
+There is no separate CMake standard called C++21. Use C++20.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ```
 
-Build with Oracle OCI backend:
+Build with local StartConfiguration checkout:
+
+```bash
+cmake -S . -B build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DINGESTION_START_CONFIGURATION_ROOT=/opt/vlr_StartConfiguration/zte_core_VLR_StartConfiguration_lib
+
+cmake --build build -j
+```
+
+If `INGESTION_START_CONFIGURATION_ROOT` is not set, CMake fetches:
+
+```text
+https://github.com/asmorodin86/vlr_StartConfiguration.git
+```
+
+## Optional Database Backends
+
+Oracle OCI:
 
 ```bash
 export ORACLE_HOME=/opt/oracle/instantclient_21_13
@@ -91,7 +119,7 @@ cmake -S . -B build \
 cmake --build build -j
 ```
 
-Build with PostgreSQL/GreenPlum backend:
+PostgreSQL / GreenPlum:
 
 ```bash
 cmake -S . -B build \
@@ -101,7 +129,7 @@ cmake -S . -B build \
 cmake --build build -j
 ```
 
-Build with MS SQL Server backend:
+MS SQL Server through ODBC:
 
 ```bash
 cmake -S . -B build \
@@ -111,70 +139,56 @@ cmake -S . -B build \
 cmake --build build -j
 ```
 
-Build with all database backends:
+## StartConfiguration Integration
 
-```bash
-cmake -S . -B build \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DINGESTION_WITH_ORACLE_OCI=ON \
-  -DINGESTION_WITH_POSTGRES_LIBPQ=ON \
-  -DINGESTION_WITH_ODBC=ON \
-  -DOCI_INCLUDE_DIR="$ORACLE_HOME/sdk/include" \
-  -DOCI_LIBRARY="$ORACLE_HOME/libclntsh.so"
-
-cmake --build build -j
-```
-
-Build with local StartConfiguration checkout:
-
-```bash
-cmake -S . -B build \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DINGESTION_START_CONFIGURATION_ROOT=/opt/vlr_StartConfiguration/zte_core_VLR_StartConfiguration_lib
-
-cmake --build build -j
-```
-
-If `INGESTION_START_CONFIGURATION_ROOT` is not set, CMake fetches
-`https://github.com/asmorodin86/vlr_StartConfiguration.git` and builds the
-`zte_core_VLR_StartConfiguration_lib` subproject.
-
-Artifacts:
+`config/app.yaml` can delegate startup configuration to:
 
 ```text
-build/libcsv_zte_core_log_lib.a
-build/example_run
+vlr_StartConfiguration/zte_core_VLR_StartConfiguration_lib/StartConfiguration/config
 ```
 
-## Runtime Layout
+Runtime setup:
 
-Incoming ZIP files:
-
-```text
-data/incoming/ZTE/Core/
+```bash
+export VLR_START_CONFIGURATION_DIR=/opt/vlr_StartConfiguration/zte_core_VLR_StartConfiguration_lib/StartConfiguration/config
+./build/example_run --config config/app.yaml prepare
 ```
 
-Extracted CSV files:
+The library reads directly:
+
+- `ExportDirProperties.json` for incoming and extracted directories;
+- `ExportFilesProperties.json` for ZTE Core file templates;
+- `oracle.conf`, `postgres.conf`, `greenplum.conf`, or `sqlserver.conf` for selected database settings.
+
+These directories are derived from `ExportDirProperties.json.base` because they are not explicit fields in StartConfiguration yet:
+
+- `<base>/Archive`
+- `<base>/Loaded`
+- `<base>/Failed`
+- `<base>/Skipped`
+- `<base>/State`
+
+Logger-only settings remain in `config/app.yaml`:
+
+- retention policy;
+- registry table and index maintenance settings;
+- local/global log split rules.
+
+## Runtime Storage
+
+Extracted CSV:
 
 ```text
 data/extracted/ZTE/Core/<network_element>/<object_type>/YYYY/MM/DD/<archive_name>/*.csv
 ```
 
-After external processing:
+External processing results:
 
 ```text
 data/loaded/ZTE/Core/<network_element>/<object_type>/YYYY/MM/DD/<archive_id>/*.csv
 data/failed/ZTE/Core/<network_element>/<object_type>/YYYY/MM/DD/<archive_id>/*.csv
 data/skipped/ZTE/Core/<network_element>/<object_type>/YYYY/MM/DD/<archive_id>/*.csv
 ```
-
-State registry, when `registry.backend: "file"`:
-
-```text
-state/registry.tsv
-```
-
-When `registry.backend` is `oracle`, `postgres`, `greenplum`, or `mssql`, the same registry is stored in the configured database table.
 
 Logs:
 
@@ -187,100 +201,32 @@ logs/global/errors/YYYY/MM/global-errors-YYYY-MM.log
 logs/global/md5/YYYY/MM/global-md5-YYYY-MM.log
 ```
 
-## StartConfiguration
+## CLI
 
-`config/app.yaml` now has a `start_configuration` section:
-
-```yaml
-start_configuration:
-  enabled: true
-  config_dir_env: "VLR_START_CONFIGURATION_DIR"
-  config_dir: ""
-  group: "CN"
-  database: "oracle"
-  database_config: ""
-```
-
-Set the config directory before running:
-
-```bash
-export VLR_START_CONFIGURATION_DIR=/opt/vlr_StartConfiguration/zte_core_VLR_StartConfiguration_lib/StartConfiguration/config
-```
-
-The logger reads these values directly from StartConfiguration:
-
-- export/input directory from `ExportDirProperties.json`;
-- extract directory from `ExportDirProperties.json`;
-- file templates from `ExportFilesProperties.json`;
-- selected database config from `oracle.conf`, `postgres.conf`, `greenplum.conf`, or `sqlserver.conf`;
-- database type, data source, user, password env/file resolution, schema/search path, app name, and timezone where available.
-
-The logger derives these paths from `ExportDirProperties.json.base` because they are not explicit fields in StartConfiguration yet:
-
-- archive directory: `<base>/Archive`;
-- loaded directory: `<base>/Loaded`;
-- failed directory: `<base>/Failed`;
-- skipped directory: `<base>/Skipped`;
-- state directory: `<base>/State`.
-
-Logger-only settings still live in `config/app.yaml` because they are not present in `zte_core_VLR_StartConfiguration_lib` yet:
-
-- retention policy;
-- registry table name and registry indexes;
-- local/global log split rules.
-
-## Configured File Types
-
-When StartConfiguration is enabled, file templates come from:
-
-```text
-ExportFilesProperties.json
-```
-
-Current templates:
-
-```text
-msc_vlr_lac_subscribers      -> MSC_VLR / LAC_Subscribers
-msc_vlr_subscribers          -> MSC_VLR / Subscribers
-msc_osh_vlr_lac_subscribers  -> MSC_OSH_VLR / LAC_Subscribers
-msc_osh_vlr_subscribers      -> MSC_OSH_VLR / Subscribers
-```
-
-Matching is case-insensitive and applies to `.zip` files.
-
-## CLI Commands
-
-Prepare files: scan ZIPs, extract new archives, register CSVs, print not-loaded CSV list.
+Prepare files and print not-loaded CSV list:
 
 ```bash
 ./build/example_run --config config/app.yaml prepare
 ```
 
-Print CSV files that are not loaded yet:
+Show pending CSV files:
 
 ```bash
 ./build/example_run --config config/app.yaml pending
 ```
 
-Optional commands around a mass database load:
-
-```bash
-./build/example_run --config config/app.yaml begin-load
-./build/example_run --config config/app.yaml end-load
-```
-
-Check one CSV status:
+Check one CSV:
 
 ```bash
 ./build/example_run --config config/app.yaml status "<csv-id-or-path>"
 ```
 
-Commands for your external loader:
+Commands for the external loader:
 
 ```bash
-./build/example_run --config config/app.yaml mark-processing "<csv-id-or-path>" "<batch-id>"
+./build/example_run --config config/app.yaml mark-processing "<csv-id-or-path>" "batch-20260702-001"
 ./build/example_run --config config/app.yaml begin-load
-# external loader reads the CSV and inserts rows into the configured target database
+# external loader writes rows to Oracle/PostgreSQL/GreenPlum/MS SQL Server
 ./build/example_run --config config/app.yaml end-load
 ./build/example_run --config config/app.yaml mark-loaded "<csv-id-or-path>" 12500 "loaded to target database"
 ./build/example_run --config config/app.yaml mark-failed "<csv-id-or-path>" "target database insert failed"
@@ -310,10 +256,11 @@ for (const auto& csv : csv_files) {
     try {
         service.begin_bulk_load();
         load_window_open = true;
-        // Your external loader reads csv.path and loads it to the configured target database.
+
+        // External loader reads csv.path and writes rows to the target database.
+
         service.end_bulk_load();
         load_window_open = false;
-
         service.mark_csv_loaded(csv.csv_id, 12500, "loaded to target database");
     } catch (const std::exception& ex) {
         if (load_window_open) {
@@ -324,141 +271,14 @@ for (const auto& csv : csv_files) {
 }
 ```
 
-## Retention Rules
-
-Default retention is 90 days.
-
-The library can delete:
-
-- CSV files with `CSV_LOADED`;
-- CSV files with `CSV_SKIPPED`;
-- app/md5 logs older than retention.
-
-The library does not delete:
-
-- CSV files with `CSV_FAILED`;
-- failed ZIP extraction records;
-- error logs;
-- input ZIP archives by default.
-
-Input ZIP deletion is disabled by default:
-
-```yaml
-retention:
-  days: 90
-  delete_input_archives: false
-```
-
 ## Registry Backends
 
-The active database is selected in `config/app.yaml`.
-Ready-to-copy snippets are also available in:
-
-```text
-config/database_profiles.yaml
-```
-
-Supported registry backends:
-
-```text
-file
-oracle
-postgres
-greenplum
-mssql
-```
-
-File backend stores state locally:
+Select the backend in `config/app.yaml`:
 
 ```yaml
 registry:
-  backend: "file"
-```
-
-```text
-state/registry.tsv
-```
-
-Oracle OCI:
-
-```yaml
-registry:
-  backend: "oracle"
+  backend: "oracle" # file, oracle, postgres, greenplum, mssql
   table: "ZTE_CORE_INGESTION_REGISTRY"
-  manage_indexes_on_bulk_load: true
-  bulk_load_indexes:
-    - "IDX_ZTE_CORE_PARENT_FILE"
-    - "IDX_ZTE_CORE_CATALOG_STATUS"
-    - "IDX_ZTE_CORE_UPDATED_AT"
-    - "IDX_ZTE_CORE_BATCH_ID"
-
-database:
-  type: "oracle"
-  connect_string: "host:1521/service"
-  schema: "INGESTION"
-  user: "INGEST_USER"
-  password_env: "ORACLE_PASSWORD"
-```
-
-PostgreSQL:
-
-```yaml
-registry:
-  backend: "postgres"
-  table: "zte_core_ingestion_registry"
-  manage_indexes_on_bulk_load: false
-
-database:
-  type: "postgres"
-  host: "127.0.0.1"
-  port: 5432
-  dbname: "ingestion"
-  schema: "public"
-  user: "ingest_user"
-  password_env: "POSTGRES_PASSWORD"
-```
-
-GreenPlum:
-
-```yaml
-registry:
-  backend: "greenplum"
-  table: "zte_core_ingestion_registry"
-  manage_indexes_on_bulk_load: false
-
-database:
-  type: "greenplum"
-  host: "127.0.0.1"
-  port: 5432
-  dbname: "ingestion"
-  schema: "public"
-  user: "ingest_user"
-  password_env: "GREENPLUM_PASSWORD"
-```
-
-MS SQL Server through ODBC:
-
-```yaml
-registry:
-  backend: "mssql"
-  table: "ZTE_CORE_INGESTION_REGISTRY"
-  manage_indexes_on_bulk_load: true
-  bulk_load_indexes:
-    - "IDX_ZTE_CORE_PARENT_FILE"
-    - "IDX_ZTE_CORE_CATALOG_STATUS"
-    - "IDX_ZTE_CORE_UPDATED_AT"
-    - "IDX_ZTE_CORE_BATCH_ID"
-
-database:
-  type: "mssql"
-  host: "127.0.0.1"
-  port: 1433
-  dbname: "ingestion"
-  schema: "dbo"
-  user: "ingest_user"
-  password_env: "MSSQL_PASSWORD"
-  # Optional. If omitted, host/port/dbname/user/password_env are used.
-  # odbc_connection_string: "Driver={ODBC Driver 18 for SQL Server};Server=127.0.0.1,1433;Database=ingestion;UID=ingest_user;PWD=<password>;TrustServerCertificate=yes;"
 ```
 
 DDL scripts:
@@ -470,7 +290,7 @@ sql/greenplum/zte_core_ingestion_registry.sql
 sql/mssql/zte_core_ingestion_registry.sql
 ```
 
-Initialize registry table:
+Initialize the registry table:
 
 ```bash
 scripts/init_registry.sh oracle
@@ -481,28 +301,31 @@ scripts/init_registry.sh mssql
 
 Index behavior:
 
-- Oracle: `begin-load` runs `ALTER SESSION SET SKIP_UNUSABLE_INDEXES=TRUE`, then `ALTER INDEX <index> UNUSABLE`; `end-load` runs `ALTER INDEX <index> REBUILD`.
-- MS SQL Server: `begin-load` runs `ALTER INDEX <index> ON <table> DISABLE`; `end-load` runs `ALTER INDEX <index> ON <table> REBUILD`.
-- PostgreSQL and GreenPlum: there is no safe native `ALTER INDEX DISABLE`; use `bulk_load_begin_sql` and `bulk_load_end_sql` if you really need custom drop/recreate or maintenance commands.
+- Oracle: `begin-load` marks configured indexes unusable; `end-load` rebuilds them.
+- MS SQL Server: `begin-load` disables configured indexes; `end-load` rebuilds them.
+- PostgreSQL and GreenPlum: use `bulk_load_begin_sql` and `bulk_load_end_sql` for explicit custom SQL if index maintenance is required.
+- Status updates never disable, drop, or rebuild indexes.
+- Do not include the unique file identity index in `bulk_load_indexes`.
 
-Example custom SQL for PostgreSQL/GreenPlum:
+## Retention
+
+Default retention is 90 days.
+
+The library can delete:
+
+- loaded CSV files;
+- skipped CSV files;
+- app/md5 logs older than retention.
+
+The library does not delete:
+
+- failed CSV files;
+- failed ZIP extraction records;
+- error logs;
+- input ZIP archives by default.
 
 ```yaml
-registry:
-  manage_indexes_on_bulk_load: true
-  bulk_load_begin_sql:
-    - "DROP INDEX IF EXISTS idx_target_table_col1"
-  bulk_load_end_sql:
-    - "CREATE INDEX idx_target_table_col1 ON target_table (col1)"
+retention:
+  days: 90
+  delete_input_archives: false
 ```
-
-Status updates do not disable, drop, or rebuild indexes:
-
-```text
-mark-processing
-mark-loaded
-mark-failed
-mark-skipped
-```
-
-Do not include the unique index `UQ_ZTE_CORE_FILE_ID` in `bulk_load_indexes`.
